@@ -1,0 +1,616 @@
+import React, { useState, useEffect } from 'react';
+import { Navbar } from './components/Navbar';
+import { HeroSearch } from './components/HeroSearch';
+import { AdSenseSlot } from './components/AdSenseSlot';
+import { CategoryGrid } from './components/CategoryGrid';
+import { ListingCard } from './components/ListingCard';
+import { FilterSidebar } from './components/FilterSidebar';
+import { ListingDetailPage } from './components/ListingDetailPage';
+import { PostAdPage } from './components/PostAdPage';
+import { UserDashboardModal } from './components/UserDashboardModal';
+import { AdminPage } from './components/AdminPage';
+import { AuthModal } from './components/AuthModal';
+import { Footer } from './components/Footer';
+import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig } from './types';
+import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './data/initialData';
+import { translations } from './i18n/translations';
+import { generateListingSlug, extractIdFromSlug, getListingPath } from './utils/slug';
+import { Sparkles, Grid, Frown, Loader2 } from 'lucide-react';
+
+export default function App() {
+  // Localization State
+  const [language, setLanguage] = useState<Language>('fr');
+
+  // Core Data States
+  const [listings, setListings] = useState<Listing[]>(INITIAL_LISTINGS);
+  const [categories, setCategories] = useState<Category[]>(CATEGORIES);
+  const [cities, setCities] = useState<CityZone[]>(CITY_ZONES);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(['ad-101', 'ad-104']);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  // Top Announcement Banner State (configured via Admin Dashboard)
+  const [topBanner, setTopBanner] = useState<TopBannerConfig>(() => {
+    try {
+      const saved = localStorage.getItem('joutia_agadir_top_banner_config');
+      return saved ? JSON.parse(saved) : DEFAULT_TOP_BANNER;
+    } catch {
+      return DEFAULT_TOP_BANNER;
+    }
+  });
+
+  // User posted ads (stored in state for active session)
+  const [userCreatedAdIds, setUserCreatedAdIds] = useState<string[]>(['ad-101', 'ad-107']);
+
+  // User Account & Session State
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
+    try {
+      const saved = localStorage.getItem('joutia_agadir_current_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+
+  // Dedicated Page or Modals
+  const [activeListingSlug, setActiveListingSlug] = useState<string | null>(null);
+  const [selectedListing, setSelectedListing] = useState<Listing | null>(null);
+  const [isPostingAd, setIsPostingAd] = useState<boolean>(false);
+  const [isDashboardOpen, setIsDashboardOpen] = useState<boolean>(false);
+  const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false);
+  const [dashboardTab, setDashboardTab] = useState<'ads' | 'favorites' | 'profile'>('ads');
+
+  // Filters
+  const [filters, setFilters] = useState<FilterState>({
+    query: '',
+    category: 'all',
+    city: 'all',
+    neighborhood: 'all',
+    minPrice: '',
+    maxPrice: '',
+    condition: 'all',
+    sellerType: 'all',
+    sortBy: 'recent'
+  });
+
+  // Handle URL route inspection on mount and popstate (browser back/forward button)
+  useEffect(() => {
+    const handleUrlRoute = () => {
+      const pathname = window.location.pathname;
+      if (pathname === '/admin' || pathname === '/admin/adsense') {
+        setIsAdminOpen(true);
+        setSelectedListing(null);
+        setActiveListingSlug(null);
+        setIsPostingAd(false);
+        setIsDashboardOpen(false);
+        return;
+      }
+
+      if (pathname === '/mon-compte' || pathname === '/compte') {
+        setIsDashboardOpen(true);
+        setDashboardTab('profile');
+        setSelectedListing(null);
+        setActiveListingSlug(null);
+        setIsPostingAd(false);
+        return;
+      }
+
+      if (pathname === '/connexion' || pathname === '/login') {
+        setAuthMode('login');
+        setIsAuthOpen(true);
+        return;
+      }
+
+      if (pathname === '/inscription' || pathname === '/register') {
+        setAuthMode('register');
+        setIsAuthOpen(true);
+        return;
+      }
+
+      if (pathname === '/publier-une-annonce' || pathname === '/deposer-une-annonce') {
+        setIsPostingAd(true);
+        setSelectedListing(null);
+        setActiveListingSlug(null);
+        setIsAdminOpen(false);
+        setIsDashboardOpen(false);
+        return;
+      }
+
+      if (pathname.startsWith('/annonce/')) {
+        const slug = pathname.replace('/annonce/', '');
+        if (slug) {
+          setIsPostingAd(false);
+          setActiveListingSlug(slug);
+          const listingId = extractIdFromSlug(slug);
+          // Look in current listings or initialListings
+          const found = listings.find((l) => l.id === listingId) || INITIAL_LISTINGS.find((l) => l.id === listingId);
+          if (found) {
+            setSelectedListing(found);
+          } else {
+            // Fetch directly from server
+            fetch(`/api/listings/${listingId}`)
+              .then((res) => res.json())
+              .then((data) => {
+                if (data.success && data.data) {
+                  setSelectedListing(data.data);
+                }
+              })
+              .catch(() => {});
+          }
+          return;
+        }
+      }
+      // If root or other path
+      setIsPostingAd(false);
+      setActiveListingSlug(null);
+      setSelectedListing(null);
+      setIsAdminOpen(false);
+    };
+
+    handleUrlRoute();
+    window.addEventListener('popstate', handleUrlRoute);
+    return () => window.removeEventListener('popstate', handleUrlRoute);
+  }, [listings]);
+
+  // Handle RTL & LTR changes in document element
+  useEffect(() => {
+    document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = language;
+  }, [language]);
+
+  // Fetch listings from backend with active filters
+  const fetchListings = async () => {
+    setIsLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (filters.query) params.append('query', filters.query);
+      if (filters.category && filters.category !== 'all') params.append('category', filters.category);
+      if (filters.city && filters.city !== 'all') params.append('city', filters.city);
+      if (filters.neighborhood && filters.neighborhood !== 'all') params.append('neighborhood', filters.neighborhood);
+      if (filters.condition && filters.condition !== 'all') params.append('condition', filters.condition);
+      if (filters.sellerType && filters.sellerType !== 'all') params.append('sellerType', filters.sellerType);
+      if (filters.minPrice) params.append('minPrice', String(filters.minPrice));
+      if (filters.maxPrice) params.append('maxPrice', String(filters.maxPrice));
+      if (filters.sortBy) params.append('sortBy', filters.sortBy);
+
+      const res = await fetch(`/api/listings?${params.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setListings(json.data);
+        }
+      }
+    } catch (err) {
+      console.warn('Using client-side store fallback:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Fetch initial locations from backend
+  const fetchLocations = async () => {
+    try {
+      const res = await fetch('/api/locations');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+          setCities(json.data);
+        }
+      }
+    } catch (err) {
+      // Keep initial
+    }
+  };
+
+  // Fetch top announcement banner from backend
+  const fetchBanner = async () => {
+    try {
+      const res = await fetch('/api/banner');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          setTopBanner(json.data);
+        }
+      }
+    } catch (err) {
+      // Keep initial
+    }
+  };
+
+  useEffect(() => {
+    fetchLocations();
+    fetchBanner();
+  }, []);
+
+  useEffect(() => {
+    fetchListings();
+  }, [filters]);
+
+  // Toggle Favorite
+  const handleToggleFavorite = async (id: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+
+    // Optimistic update
+    setFavoriteIds((prev) => 
+      prev.includes(id) ? prev.filter((favId) => favId !== id) : [...prev, id]
+    );
+
+    try {
+      await fetch(`/api/favorites/${id}`, { method: 'POST' });
+    } catch (err) {
+      // Ignored
+    }
+  };
+
+  // Open single listing detail on its OWN DEDICATED PAGE with SEO URL
+  const handleSelectListing = async (listing: Listing) => {
+    setSelectedListing(listing);
+    const newPath = getListingPath(listing);
+    window.history.pushState({ listingId: listing.id }, '', newPath);
+    setActiveListingSlug(generateListingSlug(listing));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    try {
+      const res = await fetch(`/api/listings/${listing.id}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success) {
+          setSelectedListing(json.data);
+          // Update in local state view count
+          setListings((prev) => prev.map((item) => (item.id === listing.id ? json.data : item)));
+        }
+      }
+    } catch (err) {
+      // Keep existing
+    }
+  };
+
+  // Open Post Ad page with clean URL
+  const handleOpenPostAd = () => {
+    setSelectedListing(null);
+    setActiveListingSlug(null);
+    setIsPostingAd(true);
+    window.history.pushState({}, '', '/publier-une-annonce');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Auth Handlers
+  const handleAuthSuccess = (user: UserProfile) => {
+    setCurrentUser(user);
+    try {
+      localStorage.setItem('joutia_agadir_current_user', JSON.stringify(user));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    try {
+      localStorage.removeItem('joutia_agadir_current_user');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOpenAuth = (mode: 'login' | 'register' = 'login') => {
+    setAuthMode(mode);
+    setIsAuthOpen(true);
+  };
+
+  // Open Admin page with clean URL
+  const handleOpenAdmin = () => {
+    setSelectedListing(null);
+    setActiveListingSlug(null);
+    setIsPostingAd(false);
+    setIsAdminOpen(true);
+    window.history.pushState({}, '', '/admin');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Back to home listings page
+  const handleBackToHome = () => {
+    setSelectedListing(null);
+    setActiveListingSlug(null);
+    setIsPostingAd(false);
+    setIsAdminOpen(false);
+    window.history.pushState({}, '', '/');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Callback when a new ad is created
+  const handleAdCreated = (newListing: Listing) => {
+    setListings(prev => [newListing, ...prev]);
+    setUserCreatedAdIds(prev => [newListing.id, ...prev]);
+  };
+
+  // Delete listing from user dashboard
+  const handleDeleteListing = async (id: string) => {
+    setListings(prev => prev.filter(l => l.id !== id));
+    setUserCreatedAdIds(prev => prev.filter(item => item !== id));
+    try {
+      await fetch(`/api/listings/${id}`, { method: 'DELETE' });
+    } catch (err) {
+      // Ignored
+    }
+  };
+
+  // Toggle active/sold status
+  const handleToggleListingStatus = async (id: string, newStatus: 'active' | 'sold') => {
+    setListings(prev => prev.map(l => l.id === id ? { ...l, status: newStatus } : l));
+    try {
+      await fetch(`/api/listings/${id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus })
+      });
+    } catch (err) {
+      // Ignored
+    }
+  };
+
+  // Filter setters
+  const updateFilters = (newFilters: Partial<FilterState>) => {
+    setFilters(prev => ({ ...prev, ...newFilters }));
+  };
+
+  const handleResetFilters = () => {
+    setFilters({
+      query: '',
+      category: 'all',
+      city: 'all',
+      neighborhood: 'all',
+      minPrice: '',
+      maxPrice: '',
+      condition: 'all',
+      sellerType: 'all',
+      sortBy: 'recent'
+    });
+  };
+
+  const t = translations[language];
+
+  const userListings = listings.filter(l => userCreatedAdIds.includes(l.id));
+  const favoriteListings = listings.filter(l => favoriteIds.includes(l.id));
+
+  return (
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-emerald-500 selection:text-white">
+      {/* Header & Navbar */}
+      <Navbar
+        language={language}
+        onLanguageChange={setLanguage}
+        onOpenPostAd={handleOpenPostAd}
+        onOpenDashboard={(tab) => {
+          setDashboardTab(tab || 'ads');
+          setIsDashboardOpen(true);
+        }}
+        onOpenAuth={handleOpenAuth}
+        currentUser={currentUser}
+        onOpenAdmin={handleOpenAdmin}
+        favoriteCount={favoriteIds.length}
+        selectedCity={filters.city}
+        onSelectCity={(city) => updateFilters({ city })}
+      />
+
+      {/* Conditional: Dedicated Listing Page OR Dedicated Post Ad Page OR Dedicated Admin Dashboard Page OR Main Catalog */}
+      {selectedListing ? (
+        <ListingDetailPage
+          listing={selectedListing}
+          language={language}
+          onBack={handleBackToHome}
+          isFavorite={favoriteIds.includes(selectedListing.id)}
+          onToggleFavorite={handleToggleFavorite}
+          onSelectListing={handleSelectListing}
+          relatedListings={listings.filter((l) => l.id !== selectedListing.id && (l.city === selectedListing.city || l.category === selectedListing.category))}
+        />
+      ) : isPostingAd ? (
+        <PostAdPage
+          language={language}
+          categories={categories}
+          cities={cities}
+          onBack={handleBackToHome}
+          onAdCreated={handleAdCreated}
+          onSelectListing={handleSelectListing}
+        />
+      ) : isAdminOpen ? (
+        <AdminPage
+          language={language}
+          listings={listings}
+          cities={cities}
+          categories={categories}
+          currentBanner={topBanner}
+          onBack={handleBackToHome}
+          onLocationsUpdated={(newLocs) => setCities(newLocs)}
+          onListingStatusChanged={handleToggleListingStatus}
+          onListingDeleted={handleDeleteListing}
+          onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
+        />
+      ) : (
+        <>
+          {/* Hero & Search Engine */}
+          <HeroSearch
+            language={language}
+            searchQuery={filters.query}
+            onSearchChange={(query) => updateFilters({ query })}
+            selectedCity={filters.city}
+            onCityChange={(city) => updateFilters({ city })}
+            selectedCategory={filters.category}
+            onCategoryChange={(category) => updateFilters({ category })}
+            cities={cities}
+            categories={categories}
+            totalAdsCount={listings.length}
+            topBanner={topBanner}
+          />
+
+          {/* Google AdSense Top Leaderboard Banner */}
+          <AdSenseSlot type="leaderboard" language={language} slotId="ca-pub-123456" />
+
+          {/* Category Pills Bar */}
+          <CategoryGrid
+            categories={categories}
+            selectedCategory={filters.category}
+            onSelectCategory={(category) => updateFilters({ category })}
+            language={language}
+          />
+
+          {/* Main Content: Filters + Listings Grid */}
+          <main id="listings-grid" className="max-w-7xl mx-auto px-4 py-6 w-full flex-1">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left Sidebar: Filters & 300x250 AdSense Banner */}
+              <aside className="lg:col-span-3">
+                <FilterSidebar
+                  filters={filters}
+                  onFilterChange={updateFilters}
+                  onResetFilters={handleResetFilters}
+                  language={language}
+                />
+              </aside>
+
+              {/* Right Main Column: Listings Grid */}
+              <div className="lg:col-span-9 space-y-6">
+                {/* Active search headline & count */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+                  <div className="flex items-center gap-2 text-sm font-bold text-slate-800">
+                    <Grid className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      {filters.city !== 'all' ? `${filters.city} : ` : ''}
+                      {listings.length} {language === 'ar' ? 'إعلان متاح' : 'annonces disponibles'}
+                    </span>
+                    {filters.category !== 'all' && (
+                      <span className="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-md font-semibold">
+                        {categories.find((c) => c.id === filters.category)?.nameFr}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Reset button if filtered */}
+                  {(filters.query || filters.category !== 'all' || filters.city !== 'all' || filters.condition !== 'all' || filters.minPrice || filters.maxPrice) && (
+                    <button
+                      onClick={handleResetFilters}
+                      className="text-xs text-emerald-700 hover:text-emerald-800 font-bold underline cursor-pointer"
+                    >
+                      {t.clearFilters}
+                    </button>
+                  )}
+                </div>
+
+                {/* Loading Indicator */}
+                {isLoading && (
+                  <div className="py-12 text-center flex items-center justify-center gap-2 text-slate-500">
+                    <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
+                    <span className="text-sm font-semibold">Chargement des annonces...</span>
+                  </div>
+                )}
+
+                {/* Empty State */}
+                {!isLoading && listings.length === 0 && (
+                  <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4 shadow-xs">
+                    <div className="w-16 h-16 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                      <Frown className="w-8 h-8" />
+                    </div>
+                    <h3 className="text-lg font-bold text-slate-900">{t.noListingsFound}</h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">{t.tryAnotherSearch}</p>
+                    <button
+                      onClick={handleResetFilters}
+                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer transition-colors"
+                    >
+                      {t.clearFilters}
+                    </button>
+                  </div>
+                )}
+
+                {/* Grid of Listings with In-Feed AdSense insertions */}
+                {!isLoading && listings.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+                    {listings.map((listing, index) => {
+                      const isFav = favoriteIds.includes(listing.id);
+                      return (
+                        <React.Fragment key={listing.id}>
+                          <ListingCard
+                            listing={listing}
+                            language={language}
+                            isFavorite={isFav}
+                            onToggleFavorite={handleToggleFavorite}
+                            onSelectListing={handleSelectListing}
+                          />
+
+                          {/* In-Feed AdSense native banner injected after 4th item */}
+                          {index === 3 && (
+                            <AdSenseSlot
+                              type="infeed"
+                              language={language}
+                              slotId="ca-pub-infeed-456"
+                            />
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </main>
+        </>
+      )}
+
+      {/* Footer */}
+      <Footer
+        language={language}
+        onSelectCity={(city) => {
+          if (selectedListing || isPostingAd) handleBackToHome();
+          updateFilters({ city });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onSelectCategory={(category) => {
+          if (selectedListing || isPostingAd) handleBackToHome();
+          updateFilters({ category });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenAdmin={handleOpenAdmin}
+      />
+
+      <UserDashboardModal
+        isOpen={isDashboardOpen}
+        onClose={() => {
+          setIsDashboardOpen(false);
+          if (window.location.pathname === '/mon-compte' || window.location.pathname === '/compte') {
+            window.history.pushState({}, '', '/');
+          }
+        }}
+        language={language}
+        initialTab={dashboardTab}
+        currentUser={currentUser}
+        onOpenAuth={(mode) => {
+          setIsDashboardOpen(false);
+          handleOpenAuth(mode);
+        }}
+        onLogout={handleLogout}
+        onUpdateUser={handleAuthSuccess}
+        userListings={userListings}
+        favoriteListings={favoriteListings}
+        onDeleteListing={handleDeleteListing}
+        onToggleListingStatus={handleToggleListingStatus}
+        onSelectListing={handleSelectListing}
+        onOpenPostAd={() => {
+          setIsDashboardOpen(false);
+          handleOpenPostAd();
+        }}
+      />
+
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => {
+          setIsAuthOpen(false);
+          if (window.location.pathname === '/connexion' || window.location.pathname === '/inscription') {
+            window.history.pushState({}, '', '/');
+          }
+        }}
+        language={language}
+        initialMode={authMode}
+        cities={cities}
+        onAuthSuccess={handleAuthSuccess}
+      />
+    </div>
+  );
+}

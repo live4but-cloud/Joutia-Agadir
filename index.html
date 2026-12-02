@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fr" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Joutia Agadir | Petites Annonces Gratuites - جوطية أكادير</title>
+    <meta name="description" content="Site N°1 de petites annonces gratuites à Agadir, Inezgane, Dcheira, Aït Melloul et région Souss-Massa. Voitures, Immobilier, Électronique, Emploi et plus." />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
+    <script>
+      // Defensive fix for Chrome extensions attempting to override window.fetch on getter-only Windows
+      try {
+        const originalFetch = window.fetch;
+        let _customFetch = originalFetch;
+        Object.defineProperty(window, 'fetch', {
+          configurable: true,
+          enumerable: true,
+          get: function() {
+            return _customFetch;
+          },
+          set: function(fn) {
+            _customFetch = fn;
+          }
+        });
+      } catch (e) {
+        // Fallback gracefully
+      }
+    </script>
+  </head>
+  <body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

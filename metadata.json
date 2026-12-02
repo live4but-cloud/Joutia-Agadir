@@ -1,0 +1,6 @@
+{
+  "name": "Joutia Agadir",
+  "description": "Classifieds platform for the Greater Agadir region in Morocco with bilingual French/Arabic support, local neighborhood filtering, ad posting, and user dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
