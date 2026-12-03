@@ -1,0 +1,100 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id          String     @id @default(cuid())
+  name        String
+  email       String     @unique
+  password    String
+  phone       String
+  city        String
+  sellerType  String     @default("particulier")
+  avatarUrl   String?
+  memberSince String
+  listings    Listing[]
+  favorites   Favorite[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Listing {
+  id             String     @id @default(cuid())
+  title          String
+  titleAr        String
+  description    String
+  descriptionAr  String
+  price          Float
+  currency       String     @default("DH")
+  isNegotiable   Boolean    @default(false)
+  category       String
+  subcategory    String?
+  city           String
+  cityAr         String
+  neighborhood   String
+  neighborhoodAr String
+  images         String[]
+  phone          String
+  whatsapp       String
+  condition      String
+  sellerName     String
+  sellerType     String     @default("particulier")
+  date           String
+  views          Int        @default(1)
+  isFeatured     Boolean    @default(false)
+  status         String     @default("active")
+  userId         String?
+  user           User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  favorites      Favorite[]
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@index([category])
+  @@index([city])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CityZone {
+  id              String   @id @default(cuid())
+  nameFr          String
+  nameAr          String
+  neighborhoodsFr String[]
+  neighborhoodsAr String[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model TopBanner {
+  id            String   @id @default("default")
+  enabled       Boolean  @default(true)
+  imageUrl      String
+  badgeTextFr   String?
+  badgeTextAr   String?
+  titleFr       String
+  titleAr       String
+  descriptionFr String
+  descriptionAr String
+  buttonTextFr  String
+  buttonTextAr  String
+  linkUrl       String
+  openInNewTab  Boolean  @default(false)
+  styleVariant  String?  @default("gradient")
+  updatedAt     DateTime @updatedAt
+}
+
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  listingId String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, listingId])
+}

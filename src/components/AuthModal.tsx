@@ -16,6 +16,7 @@ import {
   Store
 } from 'lucide-react';
 import { Language, UserProfile, CityZone } from '../types';
+import { authFetch, setAuthToken } from '../utils/auth';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -63,7 +64,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         ? { email, password }
         : { name, email, password, phone, city, sellerType };
 
-      const res = await fetch(endpoint, {
+      const res = await authFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -72,6 +73,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const data = await res.json();
 
       if (data.success && data.user) {
+        if (data.token) {
+          setAuthToken(data.token);
+        }
         setSuccessMsg(
           mode === 'login'
             ? (language === 'ar' ? 'تم تسجيل الدخول بنجاح!' : 'Connexion réussie !')

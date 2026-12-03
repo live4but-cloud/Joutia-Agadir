@@ -1,135 +1,445 @@
-import express, { Request, Response } from 'express';
+import 'dotenv/config';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
-import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
-import { Listing, CityZone, TopBannerConfig } from './src/types.ts';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Prisma, PrismaClient } from './src/generated/prisma/client.ts';
+import { CATEGORIES, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
+import { Listing as ListingDto, TopBannerConfig, UserProfile } from './src/types.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const connectionString = process.env.DATABASE_URL || process.env.DIRECT_URL;
+if (!connectionString) {
+  throw new Error('DATABASE_URL or DIRECT_URL must be set in environment variables.');
+}
 
-// In-Memory Database Store (with MongoDB-compatible model interface)
-let listingsStore: Listing[] = [...INITIAL_LISTINGS];
-let userFavoritesStore: string[] = ['ad-101', 'ad-104'];
-let cityZonesStore: CityZone[] = [...CITY_ZONES];
-let topBannerStore: TopBannerConfig = { ...DEFAULT_TOP_BANNER };
+const adapter = new PrismaPg({
+  connectionString,
+  ssl: { rejectUnauthorized: false },
+});
+
+const prisma = new PrismaClient({ adapter });
+
+const JWT_SECRET = process.env.JWT_SECRET || 'joutia-agadir-dev-jwt-secret-change-in-production';
+const AUTH_COOKIE_NAME = 'joutia_token';
+const JWT_EXPIRES_IN = '7d';
+
+interface JwtPayload {
+  userId: string;
+  email: string;
+}
+
+interface AuthenticatedRequest extends Request {
+  userId?: string;
+  userEmail?: string;
+}
+
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      cookies[key] = decodeURIComponent(val);
+    }
+  }
+  return cookies;
+}
+
+function extractToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) return token;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[AUTH_COOKIE_NAME] || null;
+}
+
+function signAuthToken(user: { id: string; email: string }): string {
+  return jwt.sign({ userId: user.id, email: user.email }, JWT_SECRET, {
+    expiresIn: JWT_EXPIRES_IN,
+  });
+}
+
+function setAuthCookie(res: Response, token: string): void {
+  res.cookie(AUTH_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/',
+  });
+}
+
+function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
+  const token = extractToken(req);
+  if (token) {
+    try {
+      const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+      req.userId = decoded.userId;
+      req.userEmail = decoded.email;
+    } catch {
+      // Invalid or expired token is ignored on optional-auth routes
+    }
+  }
+  next();
+}
+
+function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+  const token = extractToken(req);
+  if (!token) {
+    res.status(401).json({ success: false, error: 'Authentification requise' });
+    return;
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    req.userId = decoded.userId;
+    req.userEmail = decoded.email;
+    next();
+  } catch {
+    res.status(401).json({ success: false, error: 'Session expirée ou jeton invalide' });
+  }
+}
+
+function sanitizeUser(user: {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  city: string;
+  sellerType: string;
+  avatarUrl: string | null;
+  memberSince: string;
+}): UserProfile {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    city: user.city,
+    sellerType: user.sellerType as UserProfile['sellerType'],
+    avatarUrl: user.avatarUrl ?? undefined,
+    memberSince: user.memberSince,
+  };
+}
+
+function formatListing(row: {
+  id: string;
+  title: string;
+  titleAr: string;
+  description: string;
+  descriptionAr: string;
+  price: number;
+  currency: string;
+  isNegotiable: boolean;
+  category: string;
+  subcategory: string | null;
+  city: string;
+  cityAr: string;
+  neighborhood: string;
+  neighborhoodAr: string;
+  images: string[];
+  phone: string;
+  whatsapp: string;
+  condition: string;
+  sellerName: string;
+  sellerType: string;
+  date: string;
+  views: number;
+  isFeatured: boolean;
+  status: string;
+  userId: string | null;
+  createdAt: Date;
+}): ListingDto {
+  return {
+    id: row.id,
+    title: row.title,
+    titleAr: row.titleAr,
+    description: row.description,
+    descriptionAr: row.descriptionAr,
+    price: row.price,
+    currency: row.currency,
+    isNegotiable: row.isNegotiable,
+    category: row.category,
+    subcategory: row.subcategory ?? undefined,
+    city: row.city,
+    cityAr: row.cityAr,
+    neighborhood: row.neighborhood,
+    neighborhoodAr: row.neighborhoodAr,
+    images: row.images,
+    phone: row.phone,
+    whatsapp: row.whatsapp,
+    condition: row.condition as ListingDto['condition'],
+    sellerName: row.sellerName,
+    sellerType: row.sellerType as ListingDto['sellerType'],
+    date: row.date,
+    views: row.views,
+    isFeatured: row.isFeatured,
+    status: row.status as ListingDto['status'],
+    userId: row.userId ?? undefined,
+    createdAt: row.createdAt.getTime(),
+  };
+}
+
+function formatBanner(row: {
+  enabled: boolean;
+  imageUrl: string;
+  badgeTextFr: string | null;
+  badgeTextAr: string | null;
+  titleFr: string;
+  titleAr: string;
+  descriptionFr: string;
+  descriptionAr: string;
+  buttonTextFr: string;
+  buttonTextAr: string;
+  linkUrl: string;
+  openInNewTab: boolean;
+  styleVariant: string | null;
+}): TopBannerConfig {
+  return {
+    enabled: row.enabled,
+    imageUrl: row.imageUrl,
+    badgeTextFr: row.badgeTextFr ?? undefined,
+    badgeTextAr: row.badgeTextAr ?? undefined,
+    titleFr: row.titleFr,
+    titleAr: row.titleAr,
+    descriptionFr: row.descriptionFr,
+    descriptionAr: row.descriptionAr,
+    buttonTextFr: row.buttonTextFr,
+    buttonTextAr: row.buttonTextAr,
+    linkUrl: row.linkUrl,
+    openInNewTab: row.openInNewTab,
+    styleVariant: (row.styleVariant as TopBannerConfig['styleVariant']) ?? 'gradient',
+  };
+}
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-  // API Routes
+  // Health Check
+  app.get('/api/health', async (_req: Request, res: Response) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({
+        status: 'ok',
+        service: 'Joutia Agadir Backend API',
+        region: 'Souss-Massa, Morocco',
+        database: 'Supabase PostgreSQL (Prisma)',
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error('Health check failed:', err);
+      res.status(503).json({
+        status: 'error',
+        service: 'Joutia Agadir Backend API',
+        database: 'Disconnected',
+        timestamp: new Date().toISOString(),
+      });
+    }
+  });
+
   // Top Announcement Banner API
-  app.get('/api/banner', (req: Request, res: Response) => {
-    res.json({ success: true, data: topBannerStore });
+  app.get('/api/banner', async (_req: Request, res: Response) => {
+    try {
+      const banner = await prisma.topBanner.findUnique({ where: { id: 'default' } });
+      res.json({
+        success: true,
+        data: banner ? formatBanner(banner) : DEFAULT_TOP_BANNER,
+      });
+    } catch (err) {
+      console.error('Error fetching banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to load banner' });
+    }
   });
 
-  app.post('/api/banner', (req: Request, res: Response) => {
-    topBannerStore = {
-      ...topBannerStore,
-      ...req.body
-    };
-    res.json({ success: true, data: topBannerStore, message: 'Bannière mise à jour avec succès' });
+  app.post('/api/banner', async (req: Request, res: Response) => {
+    try {
+      const existing = await prisma.topBanner.findUnique({ where: { id: 'default' } });
+      const base = existing ? formatBanner(existing) : DEFAULT_TOP_BANNER;
+      const merged: TopBannerConfig = {
+        ...base,
+        ...req.body,
+      };
+
+      const saved = await prisma.topBanner.upsert({
+        where: { id: 'default' },
+        update: {
+          enabled: Boolean(merged.enabled),
+          imageUrl: merged.imageUrl,
+          badgeTextFr: merged.badgeTextFr ?? null,
+          badgeTextAr: merged.badgeTextAr ?? null,
+          titleFr: merged.titleFr,
+          titleAr: merged.titleAr,
+          descriptionFr: merged.descriptionFr,
+          descriptionAr: merged.descriptionAr,
+          buttonTextFr: merged.buttonTextFr,
+          buttonTextAr: merged.buttonTextAr,
+          linkUrl: merged.linkUrl,
+          openInNewTab: Boolean(merged.openInNewTab),
+          styleVariant: merged.styleVariant ?? 'gradient',
+        },
+        create: {
+          id: 'default',
+          enabled: Boolean(merged.enabled),
+          imageUrl: merged.imageUrl,
+          badgeTextFr: merged.badgeTextFr ?? null,
+          badgeTextAr: merged.badgeTextAr ?? null,
+          titleFr: merged.titleFr,
+          titleAr: merged.titleAr,
+          descriptionFr: merged.descriptionFr,
+          descriptionAr: merged.descriptionAr,
+          buttonTextFr: merged.buttonTextFr,
+          buttonTextAr: merged.buttonTextAr,
+          linkUrl: merged.linkUrl,
+          openInNewTab: Boolean(merged.openInNewTab),
+          styleVariant: merged.styleVariant ?? 'gradient',
+        },
+      });
+
+      res.json({
+        success: true,
+        data: formatBanner(saved),
+        message: 'Bannière mise à jour avec succès',
+      });
+    } catch (err) {
+      console.error('Error saving banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to update banner' });
+    }
   });
 
-  app.get('/api/health', (req: Request, res: Response) => {
-    res.json({
-      status: 'ok',
-      service: 'Joutia Agadir Backend API',
-      region: 'Souss-Massa, Morocco',
-      database: 'MongoDB In-Memory Engine Active',
-      timestamp: new Date().toISOString()
-    });
-  });
-
-  // Get categories
-  app.get('/api/categories', (req: Request, res: Response) => {
+  // Categories
+  app.get('/api/categories', (_req: Request, res: Response) => {
     res.json({ success: true, data: CATEGORIES });
   });
 
-  // Get locations & zones
-  app.get('/api/locations', (req: Request, res: Response) => {
-    res.json({ success: true, data: cityZonesStore });
+  // Locations & Zones
+  app.get('/api/locations', async (_req: Request, res: Response) => {
+    try {
+      const locations = await prisma.cityZone.findMany({
+        orderBy: { createdAt: 'asc' },
+      });
+      res.json({ success: true, data: locations });
+    } catch (err) {
+      console.error('Error fetching locations:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch locations' });
+    }
   });
 
-  // Add new city / commune with neighborhoods
-  app.post('/api/locations', (req: Request, res: Response) => {
+  app.post('/api/locations', async (req: Request, res: Response) => {
     const { nameFr, nameAr, neighborhoodsFr, neighborhoodsAr } = req.body;
     if (!nameFr || !nameAr) {
       res.status(400).json({ success: false, error: 'City name in French and Arabic is required' });
       return;
     }
 
-    const id = `city-${Date.now()}`;
-    const newCity: CityZone = {
-      id,
-      nameFr: nameFr.trim(),
-      nameAr: nameAr.trim(),
-      neighborhoodsFr: Array.isArray(neighborhoodsFr) ? neighborhoodsFr.map(n => String(n).trim()).filter(Boolean) : [],
-      neighborhoodsAr: Array.isArray(neighborhoodsAr) ? neighborhoodsAr.map(n => String(n).trim()).filter(Boolean) : []
-    };
+    try {
+      const newCity = await prisma.cityZone.create({
+        data: {
+          id: `city-${Date.now()}`,
+          nameFr: String(nameFr).trim(),
+          nameAr: String(nameAr).trim(),
+          neighborhoodsFr: Array.isArray(neighborhoodsFr)
+            ? neighborhoodsFr.map((n) => String(n).trim()).filter(Boolean)
+            : [],
+          neighborhoodsAr: Array.isArray(neighborhoodsAr)
+            ? neighborhoodsAr.map((n) => String(n).trim()).filter(Boolean)
+            : [],
+        },
+      });
 
-    cityZonesStore.push(newCity);
-    res.status(201).json({ success: true, data: newCity, allLocations: cityZonesStore });
+      const allLocations = await prisma.cityZone.findMany({ orderBy: { createdAt: 'asc' } });
+      res.status(201).json({ success: true, data: newCity, allLocations });
+    } catch (err) {
+      console.error('Error creating location:', err);
+      res.status(500).json({ success: false, error: 'Failed to create city' });
+    }
   });
 
-  // Update existing city / commune (add or remove quartiers)
-  app.put('/api/locations/:id', (req: Request, res: Response) => {
+  app.put('/api/locations/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     const { nameFr, nameAr, neighborhoodsFr, neighborhoodsAr } = req.body;
-    const city = cityZonesStore.find(c => c.id === id);
 
-    if (!city) {
-      res.status(404).json({ success: false, error: 'City / Commune not found' });
-      return;
-    }
-
-    if (nameFr) city.nameFr = nameFr.trim();
-    if (nameAr) city.nameAr = nameAr.trim();
-    if (Array.isArray(neighborhoodsFr)) {
-      city.neighborhoodsFr = neighborhoodsFr.map(n => String(n).trim()).filter(Boolean);
-    }
-    if (Array.isArray(neighborhoodsAr)) {
-      city.neighborhoodsAr = neighborhoodsAr.map(n => String(n).trim()).filter(Boolean);
-    }
-
-    res.json({ success: true, data: city, allLocations: cityZonesStore });
-  });
-
-  // Delete city / commune
-  app.delete('/api/locations/:id', (req: Request, res: Response) => {
-    const { id } = req.params;
-    const prevLen = cityZonesStore.length;
-    cityZonesStore = cityZonesStore.filter(c => c.id !== id);
-
-    if (cityZonesStore.length === prevLen) {
-      res.status(404).json({ success: false, error: 'City not found' });
-      return;
-    }
-
-    res.json({ success: true, message: 'City deleted successfully', allLocations: cityZonesStore });
-  });
-
-  // Get stats
-  app.get('/api/stats', (req: Request, res: Response) => {
-    const activeAds = listingsStore.filter(l => l.status === 'active').length;
-    const totalViews = listingsStore.reduce((sum, l) => sum + l.views, 0);
-    res.json({
-      success: true,
-      data: {
-        activeListings: activeAds,
-        totalViews,
-        citiesCovered: cityZonesStore.length,
-        dailyUsers: 2450
+    try {
+      const existing = await prisma.cityZone.findUnique({ where: { id } });
+      if (!existing) {
+        res.status(404).json({ success: false, error: 'City / Commune not found' });
+        return;
       }
-    });
+
+      const data: Prisma.CityZoneUpdateInput = {};
+      if (nameFr) data.nameFr = String(nameFr).trim();
+      if (nameAr) data.nameAr = String(nameAr).trim();
+      if (Array.isArray(neighborhoodsFr)) {
+        data.neighborhoodsFr = neighborhoodsFr.map((n) => String(n).trim()).filter(Boolean);
+      }
+      if (Array.isArray(neighborhoodsAr)) {
+        data.neighborhoodsAr = neighborhoodsAr.map((n) => String(n).trim()).filter(Boolean);
+      }
+
+      const updated = await prisma.cityZone.update({ where: { id }, data });
+      const allLocations = await prisma.cityZone.findMany({ orderBy: { createdAt: 'asc' } });
+      res.json({ success: true, data: updated, allLocations });
+    } catch (err) {
+      console.error('Error updating location:', err);
+      res.status(500).json({ success: false, error: 'Failed to update city' });
+    }
+  });
+
+  app.delete('/api/locations/:id', async (req: Request, res: Response) => {
+    const { id } = req.params;
+
+    try {
+      await prisma.cityZone.delete({ where: { id } });
+      const allLocations = await prisma.cityZone.findMany({ orderBy: { createdAt: 'asc' } });
+      res.json({ success: true, message: 'City deleted successfully', allLocations });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        res.status(404).json({ success: false, error: 'City not found' });
+        return;
+      }
+      console.error('Error deleting location:', err);
+      res.status(500).json({ success: false, error: 'Failed to delete city' });
+    }
+  });
+
+  // Stats
+  app.get('/api/stats', async (_req: Request, res: Response) => {
+    try {
+      const [activeListings, viewsAggregate, citiesCovered, totalUsers] = await Promise.all([
+        prisma.listing.count({ where: { status: 'active' } }),
+        prisma.listing.aggregate({ _sum: { views: true } }),
+        prisma.cityZone.count(),
+        prisma.user.count(),
+      ]);
+
+      res.json({
+        success: true,
+        data: {
+          activeListings,
+          totalViews: viewsAggregate._sum.views ?? 0,
+          citiesCovered,
+          totalUsers,
+          dailyUsers: 2450,
+        },
+      });
+    } catch (err) {
+      console.error('Error fetching stats:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch stats' });
+    }
   });
 
   // Query & Filter listings
-  app.get('/api/listings', (req: Request, res: Response) => {
+  app.get('/api/listings', async (req: Request, res: Response) => {
     const {
       query,
       category,
@@ -139,282 +449,391 @@ async function startServer() {
       maxPrice,
       condition,
       sellerType,
-      sortBy
+      sortBy,
     } = req.query;
 
-    let filtered = [...listingsStore];
+    const andConditions: Prisma.ListingWhereInput[] = [];
 
-    // Text search (in title, description, and Arabic counterparts)
     if (query && typeof query === 'string' && query.trim() !== '') {
-      const q = query.toLowerCase().trim();
-      filtered = filtered.filter(item => 
-        item.title.toLowerCase().includes(q) ||
-        item.titleAr.includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.descriptionAr.includes(q) ||
-        item.city.toLowerCase().includes(q) ||
-        item.neighborhood.toLowerCase().includes(q)
-      );
+      const q = query.trim();
+      andConditions.push({
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { titleAr: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+          { descriptionAr: { contains: q, mode: 'insensitive' } },
+          { city: { contains: q, mode: 'insensitive' } },
+          { neighborhood: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
 
-    // Category filter
     if (category && typeof category === 'string' && category !== 'all') {
-      filtered = filtered.filter(item => item.category === category);
+      andConditions.push({ category });
     }
 
-    // City / Zone filter
     if (city && typeof city === 'string' && city !== 'all') {
-      filtered = filtered.filter(item => 
-        item.city.toLowerCase() === city.toLowerCase() ||
-        item.cityAr.includes(city)
-      );
+      andConditions.push({
+        OR: [
+          { city: { equals: city, mode: 'insensitive' } },
+          { cityAr: { contains: city } },
+        ],
+      });
     }
 
-    // Neighborhood filter
     if (neighborhood && typeof neighborhood === 'string' && neighborhood !== 'all') {
-      filtered = filtered.filter(item => 
-        item.neighborhood.toLowerCase() === neighborhood.toLowerCase() ||
-        item.neighborhoodAr.includes(neighborhood)
-      );
+      andConditions.push({
+        OR: [
+          { neighborhood: { equals: neighborhood, mode: 'insensitive' } },
+          { neighborhoodAr: { contains: neighborhood } },
+        ],
+      });
     }
 
-    // Condition filter
     if (condition && typeof condition === 'string' && condition !== 'all') {
-      filtered = filtered.filter(item => item.condition === condition);
+      andConditions.push({ condition });
     }
 
-    // Seller type filter
     if (sellerType && typeof sellerType === 'string' && sellerType !== 'all') {
-      filtered = filtered.filter(item => item.sellerType === sellerType);
+      andConditions.push({ sellerType });
     }
 
-    // Price range filters
+    const priceFilter: Prisma.FloatFilter = {};
     if (minPrice && !isNaN(Number(minPrice))) {
-      filtered = filtered.filter(item => item.price >= Number(minPrice));
+      priceFilter.gte = Number(minPrice);
     }
     if (maxPrice && !isNaN(Number(maxPrice))) {
-      filtered = filtered.filter(item => item.price <= Number(maxPrice));
+      priceFilter.lte = Number(maxPrice);
+    }
+    if (Object.keys(priceFilter).length > 0) {
+      andConditions.push({ price: priceFilter });
     }
 
-    // Sorting
+    let orderBy: Prisma.ListingOrderByWithRelationInput = { createdAt: 'desc' };
     if (sortBy === 'price-asc') {
-      filtered.sort((a, b) => a.price - b.price);
+      orderBy = { price: 'asc' };
     } else if (sortBy === 'price-desc') {
-      filtered.sort((a, b) => b.price - a.price);
+      orderBy = { price: 'desc' };
     } else if (sortBy === 'popular') {
-      filtered.sort((a, b) => b.views - a.views);
-    } else {
-      // Default: Recent first
-      filtered.sort((a, b) => b.createdAt - a.createdAt);
+      orderBy = { views: 'desc' };
     }
 
-    res.json({
-      success: true,
-      count: filtered.length,
-      data: filtered
-    });
+    try {
+      const rows = await prisma.listing.findMany({
+        where: andConditions.length > 0 ? { AND: andConditions } : undefined,
+        orderBy,
+      });
+
+      const data = rows.map(formatListing);
+      res.json({
+        success: true,
+        count: data.length,
+        data,
+      });
+    } catch (err) {
+      console.error('Error querying listings:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch listings' });
+    }
   });
 
-  // Get single listing with view counter increment
-  app.get('/api/listings/:id', (req: Request, res: Response) => {
+  // Get single listing with atomic view counter increment
+  app.get('/api/listings/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
-    const listing = listingsStore.find(item => item.id === id);
-    if (!listing) {
-      res.status(404).json({ success: false, error: 'Listing not found' });
-      return;
-    }
 
-    // Increment view count
-    listing.views += 1;
-    res.json({ success: true, data: listing });
+    try {
+      const updated = await prisma.listing.update({
+        where: { id },
+        data: { views: { increment: 1 } },
+      });
+
+      res.json({ success: true, data: formatListing(updated) });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        res.status(404).json({ success: false, error: 'Listing not found' });
+        return;
+      }
+      console.error('Error fetching listing:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch listing' });
+    }
   });
 
-  // Create a new listing
-  app.post('/api/listings', (req: Request, res: Response) => {
+  // Create a new listing (associates with authenticated userId when logged in)
+  app.post('/api/listings', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const body = req.body;
-    if (!body.title || !body.price || !body.category || !body.city || !body.phone) {
+    if (!body.title || body.price === undefined || body.price === '' || !body.category || !body.city || !body.phone) {
       res.status(400).json({
         success: false,
-        error: 'Missing required fields: title, price, category, city, phone'
+        error: 'Missing required fields: title, price, category, city, phone',
       });
       return;
     }
 
-    const newListing: Listing = {
-      id: `ad-${Date.now()}`,
-      title: body.title,
-      titleAr: body.titleAr || body.title,
-      description: body.description || '',
-      descriptionAr: body.descriptionAr || body.description || '',
-      price: Number(body.price),
-      currency: 'DH',
-      isNegotiable: Boolean(body.isNegotiable),
-      category: body.category,
-      subcategory: body.subcategory || '',
-      city: body.city,
-      cityAr: body.cityAr || body.city,
-      neighborhood: body.neighborhood || 'Centre',
-      neighborhoodAr: body.neighborhoodAr || body.neighborhood || 'وسط المدينة',
-      images: Array.isArray(body.images) && body.images.length > 0
-        ? body.images
-        : ['https://images.unsplash.com/photo-1581291518633-83b4ebd1d83e?auto=format&fit=crop&w=800&q=80'],
-      phone: body.phone,
-      whatsapp: body.whatsapp || body.phone.replace(/[^0-9]/g, ''),
-      condition: body.condition || 'Bon état',
-      sellerName: body.sellerName || 'Vendeur Agadir',
-      sellerType: body.sellerType || 'particulier',
-      date: 'À l\'instant',
-      views: 1,
-      isFeatured: Boolean(body.isFeatured),
-      status: 'active',
-      createdAt: Date.now()
-    };
+    try {
+      const images =
+        Array.isArray(body.images) && body.images.length > 0
+          ? body.images.map((img: unknown) => String(img))
+          : ['https://images.unsplash.com/photo-1581291518633-83b4ebd1d83e?auto=format&fit=crop&w=800&q=80'];
 
-    // Prepend to store
-    listingsStore.unshift(newListing);
+      const created = await prisma.listing.create({
+        data: {
+          id: `ad-${Date.now()}`,
+          title: String(body.title),
+          titleAr: String(body.titleAr || body.title),
+          description: String(body.description || ''),
+          descriptionAr: String(body.descriptionAr || body.description || ''),
+          price: Number(body.price),
+          currency: 'DH',
+          isNegotiable: Boolean(body.isNegotiable),
+          category: String(body.category),
+          subcategory: body.subcategory ? String(body.subcategory) : null,
+          city: String(body.city),
+          cityAr: String(body.cityAr || body.city),
+          neighborhood: String(body.neighborhood || 'Centre'),
+          neighborhoodAr: String(body.neighborhoodAr || body.neighborhood || 'وسط المدينة'),
+          images,
+          phone: String(body.phone),
+          whatsapp: String(body.whatsapp || String(body.phone).replace(/[^0-9]/g, '')),
+          condition: String(body.condition || 'Bon état'),
+          sellerName: String(body.sellerName || 'Vendeur Agadir'),
+          sellerType: String(body.sellerType || 'particulier'),
+          date: "À l'instant",
+          views: 1,
+          isFeatured: Boolean(body.isFeatured),
+          status: 'active',
+          userId: req.userId ?? null,
+        },
+      });
 
-    res.status(201).json({
-      success: true,
-      message: 'Listing published successfully on Joutia Agadir',
-      data: newListing
-    });
+      res.status(201).json({
+        success: true,
+        message: 'Listing published successfully on Joutia Agadir',
+        data: formatListing(created),
+      });
+    } catch (err) {
+      console.error('Error creating listing:', err);
+      res.status(500).json({ success: false, error: 'Failed to create listing' });
+    }
   });
 
-  // Update listing status (e.g. mark as sold / active)
-  app.put('/api/listings/:id/status', (req: Request, res: Response) => {
+  // Update listing status (active / sold)
+  app.put('/api/listings/:id/status', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     const { status } = req.body;
-    const listing = listingsStore.find(item => item.id === id);
-    if (!listing) {
-      res.status(404).json({ success: false, error: 'Listing not found' });
+
+    if (status !== 'active' && status !== 'sold') {
+      res.status(400).json({ success: false, error: 'Invalid status value' });
       return;
     }
 
-    if (status === 'active' || status === 'sold') {
-      listing.status = status;
-    }
+    try {
+      const updated = await prisma.listing.update({
+        where: { id },
+        data: { status },
+      });
 
-    res.json({ success: true, data: listing });
+      res.json({ success: true, data: formatListing(updated) });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        res.status(404).json({ success: false, error: 'Listing not found' });
+        return;
+      }
+      console.error('Error updating listing status:', err);
+      res.status(500).json({ success: false, error: 'Failed to update listing status' });
+    }
   });
 
   // Delete listing
-  app.delete('/api/listings/:id', (req: Request, res: Response) => {
+  app.delete('/api/listings/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
-    const initialLen = listingsStore.length;
-    listingsStore = listingsStore.filter(item => item.id !== id);
 
-    if (listingsStore.length === initialLen) {
-      res.status(404).json({ success: false, error: 'Listing not found' });
-      return;
-    }
-
-    res.json({ success: true, message: 'Listing deleted successfully' });
-  });
-
-  // Favorites API
-  app.get('/api/favorites', (req: Request, res: Response) => {
-    const favorites = listingsStore.filter(l => userFavoritesStore.includes(l.id));
-    res.json({ success: true, data: favorites, favoriteIds: userFavoritesStore });
-  });
-
-  app.post('/api/favorites/:id', (req: Request, res: Response) => {
-    const { id } = req.params;
-    if (userFavoritesStore.includes(id)) {
-      userFavoritesStore = userFavoritesStore.filter(favId => favId !== id);
-      res.json({ success: true, isFavorite: false, favoriteIds: userFavoritesStore });
-    } else {
-      userFavoritesStore.push(id);
-      res.json({ success: true, isFavorite: true, favoriteIds: userFavoritesStore });
+    try {
+      await prisma.listing.delete({ where: { id } });
+      res.json({ success: true, message: 'Listing deleted successfully' });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        res.status(404).json({ success: false, error: 'Listing not found' });
+        return;
+      }
+      console.error('Error deleting listing:', err);
+      res.status(500).json({ success: false, error: 'Failed to delete listing' });
     }
   });
 
-  // User In-Memory DB & Auth API
-  let usersStore = [
-    {
-      id: 'usr-default',
-      name: 'Yassine Agadir',
-      email: 'yassine@example.com',
-      password: 'password123',
-      phone: '0661234589',
-      city: 'Agadir Ville',
-      sellerType: 'particulier',
-      memberSince: 'Mars 2024'
-    }
-  ];
+  // Favorites API (scoped to authenticated user)
+  app.get('/api/favorites', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const favorites = await prisma.favorite.findMany({
+        where: { userId: req.userId! },
+        include: { listing: true },
+        orderBy: { createdAt: 'desc' },
+      });
 
-  // Register
-  app.post('/api/auth/register', (req: Request, res: Response) => {
+      const data = favorites.map((fav) => formatListing(fav.listing));
+      const favoriteIds = favorites.map((fav) => fav.listingId);
+      res.json({ success: true, data, favoriteIds });
+    } catch (err) {
+      console.error('Error fetching favorites:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch favorites' });
+    }
+  });
+
+  app.post('/api/favorites/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const { id: listingId } = req.params;
+    const userId = req.userId!;
+
+    try {
+      const listing = await prisma.listing.findUnique({
+        where: { id: listingId },
+        select: { id: true },
+      });
+      if (!listing) {
+        res.status(404).json({ success: false, error: 'Listing not found' });
+        return;
+      }
+
+      const existing = await prisma.favorite.findUnique({
+        where: {
+          userId_listingId: { userId, listingId },
+        },
+      });
+
+      let isFavorite: boolean;
+      if (existing) {
+        await prisma.favorite.delete({ where: { id: existing.id } });
+        isFavorite = false;
+      } else {
+        await prisma.favorite.create({ data: { userId, listingId } });
+        isFavorite = true;
+      }
+
+      const userFavorites = await prisma.favorite.findMany({
+        where: { userId },
+        select: { listingId: true },
+      });
+
+      res.json({
+        success: true,
+        isFavorite,
+        favoriteIds: userFavorites.map((f) => f.listingId),
+      });
+    } catch (err) {
+      console.error('Error toggling favorite:', err);
+      res.status(500).json({ success: false, error: 'Failed to toggle favorite' });
+    }
+  });
+
+  // Auth: Register
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
     const { name, email, password, phone, city, sellerType } = req.body;
     if (!name || !email || !password) {
       res.status(400).json({ success: false, error: 'Nom, email et mot de passe sont obligatoires' });
       return;
     }
 
-    const existing = usersStore.find(u => u.email.toLowerCase() === email.toLowerCase());
-    if (existing) {
-      res.status(400).json({ success: false, error: 'Cet email est déjà enregistré' });
-      return;
+    const normalizedEmail = String(email).trim().toLowerCase();
+
+    try {
+      const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (existing) {
+        res.status(400).json({ success: false, error: 'Cet email est déjà enregistré' });
+        return;
+      }
+
+      const hashedPassword = await bcrypt.hash(String(password), 10);
+      const newUser = await prisma.user.create({
+        data: {
+          id: `usr-${Date.now()}`,
+          name: String(name).trim(),
+          email: normalizedEmail,
+          password: hashedPassword,
+          phone: phone ? String(phone).trim() : '0600000000',
+          city: city ? String(city).trim() : 'Agadir Ville',
+          sellerType: sellerType === 'professionnel' ? 'professionnel' : 'particulier',
+          memberSince: "Aujourd'hui",
+        },
+      });
+
+      const token = signAuthToken(newUser);
+      setAuthCookie(res, token);
+      res.status(201).json({ success: true, token, user: sanitizeUser(newUser) });
+    } catch (err) {
+      console.error('Error registering user:', err);
+      res.status(500).json({ success: false, error: "Erreur lors de l'inscription" });
     }
-
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password,
-      phone: phone ? phone.trim() : '0600000000',
-      city: city || 'Agadir Ville',
-      sellerType: sellerType || 'particulier',
-      memberSince: 'Aujourd\'hui'
-    };
-
-    usersStore.push(newUser);
-    const { password: _, ...userWithoutPass } = newUser;
-    res.status(201).json({ success: true, user: userWithoutPass });
   });
 
-  // Login
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  // Auth: Login
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
     const { email, password } = req.body;
     if (!email || !password) {
       res.status(400).json({ success: false, error: 'Email et mot de passe sont requis' });
       return;
     }
 
-    const user = usersStore.find(
-      u => u.email.toLowerCase() === email.toLowerCase() && u.password === password
-    );
+    const normalizedEmail = String(email).trim().toLowerCase();
 
-    if (!user) {
-      res.status(401).json({ success: false, error: 'Email ou mot de passe incorrect' });
-      return;
+    try {
+      const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (!user) {
+        res.status(401).json({ success: false, error: 'Email ou mot de passe incorrect' });
+        return;
+      }
+
+      const isMatch = await bcrypt.compare(String(password), user.password);
+      if (!isMatch) {
+        res.status(401).json({ success: false, error: 'Email ou mot de passe incorrect' });
+        return;
+      }
+
+      const token = signAuthToken(user);
+      setAuthCookie(res, token);
+      res.json({ success: true, token, user: sanitizeUser(user) });
+    } catch (err) {
+      console.error('Error logging in:', err);
+      res.status(500).json({ success: false, error: 'Erreur lors de la connexion' });
     }
-
-    const { password: _, ...userWithoutPass } = user;
-    res.json({ success: true, user: userWithoutPass });
   });
 
-  // Update profile
-  app.put('/api/auth/profile/:id', (req: Request, res: Response) => {
-    const { id } = req.params;
-    const { name, phone, city, sellerType } = req.body;
-    const user = usersStore.find(u => u.id === id);
+  // Auth: Logout (clears HttpOnly cookie)
+  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+    res.clearCookie(AUTH_COOKIE_NAME, { path: '/' });
+    res.json({ success: true });
+  });
 
-    if (!user) {
-      res.status(404).json({ success: false, error: 'Utilisateur non trouvé' });
+  // Auth: Update profile
+  app.put('/api/auth/profile/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const { id } = req.params;
+    if (req.userId !== id) {
+      res.status(403).json({ success: false, error: 'Action non autorisée sur ce profil' });
       return;
     }
 
-    if (name) user.name = name.trim();
-    if (phone) user.phone = phone.trim();
-    if (city) user.city = city.trim();
-    if (sellerType) user.sellerType = sellerType;
+    const { name, phone, city, sellerType } = req.body;
 
-    const { password: _, ...userWithoutPass } = user;
-    res.json({ success: true, user: userWithoutPass });
+    try {
+      const data: Prisma.UserUpdateInput = {};
+      if (name) data.name = String(name).trim();
+      if (phone) data.phone = String(phone).trim();
+      if (city) data.city = String(city).trim();
+      if (sellerType === 'particulier' || sellerType === 'professionnel') {
+        data.sellerType = sellerType;
+      }
+
+      const updated = await prisma.user.update({ where: { id }, data });
+      res.json({ success: true, user: sanitizeUser(updated) });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        res.status(404).json({ success: false, error: 'Utilisateur non trouvé' });
+        return;
+      }
+      console.error('Error updating profile:', err);
+      res.status(500).json({ success: false, error: 'Erreur lors de la mise à jour du profil' });
+    }
   });
 
   // Vite middleware for development & Static hosting for production
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -423,7 +842,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath));
-    app.get('*', (req: Request, res: Response) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
@@ -433,4 +852,8 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch(async (err) => {
+  console.error('Failed to start server:', err);
+  await prisma.$disconnect();
+  process.exit(1);
+});

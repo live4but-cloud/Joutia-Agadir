@@ -15,6 +15,7 @@ import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBan
 import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './data/initialData';
 import { translations } from './i18n/translations';
 import { generateListingSlug, extractIdFromSlug, getListingPath } from './utils/slug';
+import { authFetch, clearAuthSession, getAuthToken } from './utils/auth';
 import { Sparkles, Grid, Frown, Loader2 } from 'lucide-react';
 
 export default function App() {
@@ -25,7 +26,7 @@ export default function App() {
   const [listings, setListings] = useState<Listing[]>(INITIAL_LISTINGS);
   const [categories, setCategories] = useState<Category[]>(CATEGORIES);
   const [cities, setCities] = useState<CityZone[]>(CITY_ZONES);
-  const [favoriteIds, setFavoriteIds] = useState<string[]>(['ad-101', 'ad-104']);
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
   // Top Announcement Banner State (configured via Admin Dashboard)
@@ -39,7 +40,7 @@ export default function App() {
   });
 
   // User posted ads (stored in state for active session)
-  const [userCreatedAdIds, setUserCreatedAdIds] = useState<string[]>(['ad-101', 'ad-107']);
+  const [userCreatedAdIds, setUserCreatedAdIds] = useState<string[]>([]);
 
   // User Account & Session State
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
@@ -129,7 +130,7 @@ export default function App() {
             setSelectedListing(found);
           } else {
             // Fetch directly from server
-            fetch(`/api/listings/${listingId}`)
+            authFetch(`/api/listings/${listingId}`)
               .then((res) => res.json())
               .then((data) => {
                 if (data.success && data.data) {
@@ -174,7 +175,7 @@ export default function App() {
       if (filters.maxPrice) params.append('maxPrice', String(filters.maxPrice));
       if (filters.sortBy) params.append('sortBy', filters.sortBy);
 
-      const res = await fetch(`/api/listings?${params.toString()}`);
+      const res = await authFetch(`/api/listings?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
@@ -191,7 +192,7 @@ export default function App() {
   // Fetch initial locations from backend
   const fetchLocations = async () => {
     try {
-      const res = await fetch('/api/locations');
+      const res = await authFetch('/api/locations');
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.data) && json.data.length > 0) {
@@ -206,7 +207,7 @@ export default function App() {
   // Fetch top announcement banner from backend
   const fetchBanner = async () => {
     try {
-      const res = await fetch('/api/banner');
+      const res = await authFetch('/api/banner');
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.data) {
@@ -218,10 +219,35 @@ export default function App() {
     }
   };
 
+  // Fetch authenticated user's favorites from backend
+  const fetchFavorites = async () => {
+    if (!currentUser || !getAuthToken()) {
+      setFavoriteIds([]);
+      return;
+    }
+    try {
+      const res = await authFetch('/api/favorites');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.favoriteIds)) {
+          setFavoriteIds(json.favoriteIds);
+        }
+      } else if (res.status === 401) {
+        setFavoriteIds([]);
+      }
+    } catch {
+      // Keep current favorites on transient error
+    }
+  };
+
   useEffect(() => {
     fetchLocations();
     fetchBanner();
   }, []);
+
+  useEffect(() => {
+    fetchFavorites();
+  }, [currentUser?.id]);
 
   useEffect(() => {
     fetchListings();
@@ -231,15 +257,31 @@ export default function App() {
   const handleToggleFavorite = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
 
+    const wasFavorite = favoriteIds.includes(id);
     // Optimistic update
-    setFavoriteIds((prev) => 
-      prev.includes(id) ? prev.filter((favId) => favId !== id) : [...prev, id]
+    setFavoriteIds((prev) =>
+      wasFavorite ? prev.filter((favId) => favId !== id) : [...prev, id]
     );
 
+    if (!currentUser || !getAuthToken()) {
+      return;
+    }
+
     try {
-      await fetch(`/api/favorites/${id}`, { method: 'POST' });
-    } catch (err) {
-      // Ignored
+      const res = await authFetch(`/api/favorites/${id}`, { method: 'POST' });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.favoriteIds)) {
+          setFavoriteIds(json.favoriteIds);
+        }
+      } else {
+        // Revert optimistic update on failure
+        setFavoriteIds((prev) =>
+          wasFavorite ? [...prev, id] : prev.filter((favId) => favId !== id)
+        );
+      }
+    } catch {
+      // Ignored on transient network error
     }
   };
 
@@ -252,7 +294,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     try {
-      const res = await fetch(`/api/listings/${listing.id}`);
+      const res = await authFetch(`/api/listings/${listing.id}`);
       if (res.ok) {
         const json = await res.json();
         if (json.success) {
@@ -285,10 +327,12 @@ export default function App() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setCurrentUser(null);
+    setFavoriteIds([]);
+    clearAuthSession();
     try {
-      localStorage.removeItem('joutia_agadir_current_user');
+      await authFetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }
@@ -330,7 +374,7 @@ export default function App() {
     setListings(prev => prev.filter(l => l.id !== id));
     setUserCreatedAdIds(prev => prev.filter(item => item !== id));
     try {
-      await fetch(`/api/listings/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/listings/${id}`, { method: 'DELETE' });
     } catch (err) {
       // Ignored
     }
@@ -340,7 +384,7 @@ export default function App() {
   const handleToggleListingStatus = async (id: string, newStatus: 'active' | 'sold') => {
     setListings(prev => prev.map(l => l.id === id ? { ...l, status: newStatus } : l));
     try {
-      await fetch(`/api/listings/${id}/status`, {
+      await authFetch(`/api/listings/${id}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
@@ -371,7 +415,9 @@ export default function App() {
 
   const t = translations[language];
 
-  const userListings = listings.filter(l => userCreatedAdIds.includes(l.id));
+  const userListings = listings.filter((l) =>
+    currentUser ? l.userId === currentUser.id || userCreatedAdIds.includes(l.id) : userCreatedAdIds.includes(l.id)
+  );
   const favoriteListings = listings.filter(l => favoriteIds.includes(l.id));
 
   return (

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Listing, Language, UserProfile } from '../types';
 import { translations } from '../i18n/translations';
+import { authFetch } from '../utils/auth';
 
 interface UserDashboardModalProps {
   isOpen: boolean;
@@ -72,7 +73,7 @@ export const UserDashboardModal: React.FC<UserDashboardModalProps> = ({
     if (!currentUser) return;
 
     try {
-      const res = await fetch(`/api/auth/profile/${currentUser.id}`, {
+      const res = await authFetch(`/api/auth/profile/${currentUser.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

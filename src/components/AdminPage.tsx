@@ -39,6 +39,7 @@ import {
 import { CityZone, Listing, Language, Category, TopBannerConfig } from '../types';
 import { DEFAULT_TOP_BANNER } from '../data/initialData';
 import { TopAnnouncementBanner } from './TopAnnouncementBanner';
+import { authFetch } from '../utils/auth';
 
 interface AdminPageProps {
   language: Language;
@@ -183,7 +184,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       localStorage.setItem(BANNER_STORAGE_KEY, JSON.stringify(bannerConfig));
 
       // 2. Persist to server API
-      const res = await fetch('/api/banner', {
+      const res = await authFetch('/api/banner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bannerConfig)
@@ -273,7 +274,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const res = await fetch('/api/locations', {
+      const res = await authFetch('/api/locations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -317,7 +318,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       : [...targetCity.neighborhoodsAr, singleQuartierFr.trim()];
 
     try {
-      const res = await fetch(`/api/locations/${targetCity.id}`, {
+      const res = await authFetch(`/api/locations/${targetCity.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -350,7 +351,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     const updatedQAr = targetCity.neighborhoodsAr.filter((_, idx) => idx !== quartierIndex);
 
     try {
-      const res = await fetch(`/api/locations/${targetCity.id}`, {
+      const res = await authFetch(`/api/locations/${targetCity.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -376,7 +377,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       return;
     }
     try {
-      const res = await fetch(`/api/locations/${cityId}`, { method: 'DELETE' });
+      const res = await authFetch(`/api/locations/${cityId}`, { method: 'DELETE' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && json.allLocations) {

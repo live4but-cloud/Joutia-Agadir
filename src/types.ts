@@ -29,6 +29,7 @@ export interface Listing {
   views: number;
   isFeatured?: boolean;
   status: 'active' | 'sold';
+  userId?: string;
   createdAt: number;
 }
 

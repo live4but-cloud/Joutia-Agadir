@@ -19,6 +19,7 @@ import {
 import confetti from 'canvas-confetti';
 import { Category, CityZone, Language, Condition, SellerType, Listing } from '../types';
 import { translations } from '../i18n/translations';
+import { authFetch } from '../utils/auth';
 
 interface PostAdPageProps {
   language: Language;
@@ -127,7 +128,7 @@ export const PostAdPage: React.FC<PostAdPageProps> = ({
         isFeatured: true
       };
 
-      const res = await fetch('/api/listings', {
+      const res = await authFetch('/api/listings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
