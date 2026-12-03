@@ -25,3 +25,51 @@
   background-image: radial-gradient(#e2e8f0 0.75px, transparent 0.75px);
   background-size: 16px 16px;
 }
+
+@keyframes popupEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes popupTextFadeSlide {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes popupGradientShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.animate-popup-enter {
+  animation: popupEnter 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-popup-title {
+  animation: popupTextFadeSlide 0.55s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both,
+             popupGradientShimmer 4s ease infinite;
+  background-size: 200% 200%;
+}
+
+.animate-popup-desc {
+  animation: popupTextFadeSlide 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.24s both;
+}

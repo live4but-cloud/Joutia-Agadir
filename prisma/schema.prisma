@@ -109,6 +109,17 @@ model AdSenseSettings {
   updatedAt       DateTime @updatedAt
 }
 
+model PopupBanner {
+  id              String   @id @default("default")
+  enabled         Boolean  @default(false)
+  imageUrl        String   @default("")
+  title           String   @default("")
+  description     String   @default("")
+  targetUrl       String   @default("")
+  durationSeconds Int      @default(30)
+  updatedAt       DateTime @updatedAt
+}
+
 model Favorite {
   id        String   @id @default(cuid())
   userId    String

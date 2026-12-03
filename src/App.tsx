@@ -12,7 +12,8 @@ import { AdminPage } from './components/AdminPage';
 import { AdminLoginGate } from './components/AdminLoginGate';
 import { AuthModal } from './components/AuthModal';
 import { Footer } from './components/Footer';
-import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig } from './types';
+import { PopupBannerModal } from './components/PopupBannerModal';
+import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig, PopupBannerConfig } from './types';
 import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './data/initialData';
 import { translations } from './i18n/translations';
 import { generateListingSlug, extractIdFromSlug, getListingPath } from './utils/slug';
@@ -44,6 +45,14 @@ export default function App() {
     leaderboardSlot: '',
     sidebarSlot: '',
     infeedSlot: '',
+  });
+  const [popupBanner, setPopupBanner] = useState<PopupBannerConfig>({
+    enabled: false,
+    imageUrl: '',
+    title: '',
+    description: '',
+    targetUrl: '',
+    durationSeconds: 30,
   });
 
   // Top Announcement Banner State (configured via Admin Dashboard)
@@ -284,6 +293,21 @@ export default function App() {
     }
   };
 
+  // Fetch promotional popup banner settings
+  const fetchPopupBanner = async () => {
+    try {
+      const res = await authFetch('/api/settings/popup-banner');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          setPopupBanner(json.data);
+        }
+      }
+    } catch {
+      // Keep default disabled state
+    }
+  };
+
   // Inject Google AdSense verification meta & script into <head> when valid ca-pub-... ID is configured
   useEffect(() => {
     const pubId = (adSenseSettings.publisherId || '').trim();
@@ -347,6 +371,7 @@ export default function App() {
     fetchCategories();
     fetchSponsoredBanner();
     fetchAdSenseSettings();
+    fetchPopupBanner();
 
     if (getAuthToken()) {
       authFetch('/api/auth/me')
@@ -623,6 +648,7 @@ export default function App() {
             currentBanner={topBanner}
             currentSponsoredBanner={sponsoredBanner}
             currentAdSenseSettings={adSenseSettings}
+            currentPopupBanner={popupBanner}
             onBack={handleBackToHome}
             onLocationsUpdated={(newLocs) => setCities(newLocs)}
             onListingStatusChanged={handleToggleListingStatus}
@@ -630,6 +656,7 @@ export default function App() {
             onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
             onSponsoredBannerUpdated={(newSponsored) => setSponsoredBanner(newSponsored)}
             onAdSenseUpdated={(newAdSense) => setAdSenseSettings(newAdSense)}
+            onPopupBannerUpdated={(newPopup) => setPopupBanner(newPopup)}
           />
         ) : (
           <AdminLoginGate
@@ -829,6 +856,10 @@ export default function App() {
         cities={cities}
         onAuthSuccess={handleAuthSuccess}
       />
+
+      {!isAdminOpen && (
+        <PopupBannerModal popupBanner={popupBanner} language={language} />
+      )}
     </div>
   );
 }

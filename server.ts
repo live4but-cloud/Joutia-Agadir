@@ -7,7 +7,7 @@ import pg from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from './src/generated/prisma/client.ts';
 import { CATEGORIES, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
-import { AdSenseSettingsConfig, Listing as ListingDto, SponsoredBannerConfig, TopBannerConfig, UserProfile } from './src/types.ts';
+import { AdSenseSettingsConfig, Listing as ListingDto, PopupBannerConfig, SponsoredBannerConfig, TopBannerConfig, UserProfile } from './src/types.ts';
 
 const DEFAULT_SPONSORED_BANNER: SponsoredBannerConfig = {
   enabled: false,
@@ -23,6 +23,15 @@ const DEFAULT_ADSENSE_SETTINGS: AdSenseSettingsConfig = {
   leaderboardSlot: '',
   sidebarSlot: '',
   infeedSlot: '',
+};
+
+const DEFAULT_POPUP_BANNER: PopupBannerConfig = {
+  enabled: false,
+  imageUrl: '',
+  title: '',
+  description: '',
+  targetUrl: '',
+  durationSeconds: 30,
 };
 
 const { Pool } = pg;
@@ -582,6 +591,70 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       console.error('Error serving /ads.txt:', err);
     }
     res.send('# Google AdSense Publisher ID not configured yet\n');
+  });
+
+  // Promotional Popup Banner (250x250) Settings API
+  app.get('/api/settings/popup-banner', async (_req: Request, res: Response) => {
+    try {
+      const row = await prisma.popupBanner.findUnique({ where: { id: 'default' } });
+      res.json({
+        success: true,
+        data: row
+          ? {
+              enabled: row.enabled,
+              imageUrl: row.imageUrl,
+              title: row.title,
+              description: row.description,
+              targetUrl: row.targetUrl,
+              durationSeconds: row.durationSeconds,
+            }
+          : DEFAULT_POPUP_BANNER,
+      });
+    } catch (err) {
+      console.error('Error fetching popup banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to load popup banner' });
+    }
+  });
+
+  app.put('/api/settings/popup-banner', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const existing = await prisma.popupBanner.findUnique({ where: { id: 'default' } });
+
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : (existing?.enabled ?? false);
+      const imageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : (existing?.imageUrl ?? '');
+      const title = body.title !== undefined ? String(body.title).trim() : (existing?.title ?? '');
+      const description = body.description !== undefined ? String(body.description).trim() : (existing?.description ?? '');
+      const targetUrl = body.targetUrl !== undefined ? String(body.targetUrl).trim() : (existing?.targetUrl ?? '');
+      const parsedDuration =
+        body.durationSeconds !== undefined ? Number(body.durationSeconds) : (existing?.durationSeconds ?? 30);
+      const durationSeconds =
+        Number.isFinite(parsedDuration) && parsedDuration > 0
+          ? Math.min(300, Math.max(5, Math.round(parsedDuration)))
+          : 30;
+
+      const saved = await prisma.popupBanner.upsert({
+        where: { id: 'default' },
+        update: { enabled, imageUrl, title, description, targetUrl, durationSeconds },
+        create: { id: 'default', enabled, imageUrl, title, description, targetUrl, durationSeconds },
+      });
+
+      res.json({
+        success: true,
+        data: {
+          enabled: saved.enabled,
+          imageUrl: saved.imageUrl,
+          title: saved.title,
+          description: saved.description,
+          targetUrl: saved.targetUrl,
+          durationSeconds: saved.durationSeconds,
+        },
+        message: 'Popup promotionnel enregistré avec succès',
+      });
+    } catch (err) {
+      console.error('Error saving popup banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to update popup banner' });
+    }
   });
 
   // Categories with live active listing counts from PostgreSQL

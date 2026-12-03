@@ -107,4 +107,13 @@ export interface AdSenseSettingsConfig {
   infeedSlot: string;
 }
 
+export interface PopupBannerConfig {
+  enabled: boolean;
+  imageUrl: string;
+  title: string;
+  description: string;
+  targetUrl: string;
+  durationSeconds: number;
+}
+
 

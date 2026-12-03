@@ -157,6 +157,21 @@ async function main() {
     },
   });
 
+  // 3d. Seed PopupBanner (singleton, disabled by default until configured in Admin)
+  await prisma.popupBanner.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: {
+      id: 'default',
+      enabled: false,
+      imageUrl: '',
+      title: '',
+      description: '',
+      targetUrl: '',
+      durationSeconds: 30,
+    },
+  });
+
   // 4. Seed initial Listings
   for (const item of INITIAL_LISTINGS) {
     const ownerId = DEFAULT_USER_AD_IDS.has(item.id) ? defaultUser.id : null;

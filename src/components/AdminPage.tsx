@@ -36,9 +36,10 @@ import {
   CheckCircle2,
   Loader2
 } from 'lucide-react';
-import { CityZone, Listing, Language, Category, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig } from '../types';
+import { CityZone, Listing, Language, Category, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig, PopupBannerConfig } from '../types';
 import { DEFAULT_TOP_BANNER } from '../data/initialData';
 import { TopAnnouncementBanner } from './TopAnnouncementBanner';
+import { PopupBannerModal } from './PopupBannerModal';
 import { authFetch } from '../utils/auth';
 
 interface AdminPageProps {
@@ -49,6 +50,7 @@ interface AdminPageProps {
   currentBanner?: TopBannerConfig;
   currentSponsoredBanner?: SponsoredBannerConfig;
   currentAdSenseSettings?: AdSenseSettingsConfig;
+  currentPopupBanner?: PopupBannerConfig;
   onBack: () => void;
   onLocationsUpdated: (newLocations: CityZone[]) => void;
   onListingStatusChanged: (id: string, newStatus: 'active' | 'sold') => void;
@@ -56,6 +58,7 @@ interface AdminPageProps {
   onBannerUpdated?: (banner: TopBannerConfig) => void;
   onSponsoredBannerUpdated?: (banner: SponsoredBannerConfig) => void;
   onAdSenseUpdated?: (settings: AdSenseSettingsConfig) => void;
+  onPopupBannerUpdated?: (banner: PopupBannerConfig) => void;
 }
 
 export interface AdSenseConfig extends AdSenseSettingsConfig {
@@ -137,13 +140,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   currentBanner,
   currentSponsoredBanner,
   currentAdSenseSettings,
+  currentPopupBanner,
   onBack,
   onLocationsUpdated,
   onListingStatusChanged,
   onListingDeleted,
   onBannerUpdated,
   onSponsoredBannerUpdated,
-  onAdSenseUpdated
+  onAdSenseUpdated,
+  onPopupBannerUpdated
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'banner' | 'locations' | 'listings' | 'adsense'>('overview');
   
@@ -160,6 +165,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [isSavingSponsored, setIsSavingSponsored] = useState(false);
   const [sponsoredSaveSuccess, setSponsoredSaveSuccess] = useState(false);
   const [sponsoredSaveError, setSponsoredSaveError] = useState('');
+
+  // Promotional Popup Banner (250x250) State
+  const [popupConfig, setPopupConfig] = useState<PopupBannerConfig>(() =>
+    currentPopupBanner || {
+      enabled: false,
+      imageUrl: '',
+      title: '',
+      description: '',
+      targetUrl: '',
+      durationSeconds: 30,
+    }
+  );
+  const [isSavingPopup, setIsSavingPopup] = useState(false);
+  const [popupSaveSuccess, setPopupSaveSuccess] = useState(false);
+  const [popupSaveError, setPopupSaveError] = useState('');
 
   // AdSense State
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseConfig>(() =>
@@ -203,6 +223,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setAdSenseConfig((prev) => ({ ...prev, ...currentAdSenseSettings }));
     }
   }, [currentAdSenseSettings]);
+
+  useEffect(() => {
+    if (currentPopupBanner) {
+      setPopupConfig(currentPopupBanner);
+    }
+  }, [currentPopupBanner]);
 
   useEffect(() => {
     if (cities.length > 0 && !selectedCityForQuartier) {
@@ -309,6 +335,53 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       reader.onload = (event) => {
         if (event.target?.result) {
           setSponsoredConfig((prev) => ({
+            ...prev,
+            imageUrl: event.target!.result as string,
+          }));
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  // Save Promotional Popup Banner (250x250)
+  const handleSavePopupBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingPopup(true);
+    setPopupSaveError('');
+    setPopupSaveSuccess(false);
+
+    try {
+      const res = await authFetch('/api/settings/popup-banner', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(popupConfig),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setPopupSaveError(json.error || 'Erreur lors de la sauvegarde.');
+        return;
+      }
+      if (json.data) {
+        setPopupConfig(json.data);
+        onPopupBannerUpdated?.(json.data);
+      }
+      setPopupSaveSuccess(true);
+      setTimeout(() => setPopupSaveSuccess(false), 3500);
+    } catch {
+      setPopupSaveError('Erreur de connexion au serveur.');
+    } finally {
+      setIsSavingPopup(false);
+    }
+  };
+
+  const handlePopupImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        if (event.target?.result) {
+          setPopupConfig((prev) => ({
             ...prev,
             imageUrl: event.target!.result as string,
           }));
@@ -1311,6 +1384,170 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                         {language === 'ar'
                           ? 'البانر معطل حالياً ولن يظهر للزوار.'
                           : 'Bannière désactivée — masquée sur les annonces.'}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* SECTION 3: PROMOTIONAL POPUP BANNER (250x250) */}
+              <div className="pt-6 border-t border-slate-200 space-y-6">
+                {popupSaveSuccess && (
+                  <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 p-4 rounded-2xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold animate-in fade-in">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <span>
+                      {language === 'ar'
+                        ? 'تم حفظ إعدادات النافذة المنبثقة الترويجية (250x250) بنجاح!'
+                        : 'Popup promotionnel (250x250) enregistré en base de données !'}
+                    </span>
+                  </div>
+                )}
+
+                {popupSaveError && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                    <span>{popupSaveError}</span>
+                  </div>
+                )}
+
+                <div className="bg-gradient-to-r from-emerald-50 via-white to-amber-50 border border-emerald-200 p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                      {language === 'ar' ? 'النافذة المنبثقة الترويجية (Popup 250x250)' : 'Popup Promotionnel (250x250)'}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {language === 'ar'
+                        ? 'نافذة منبثقة أنيقة بمقاس 250x250 تغلق تلقائياً بعد 30 ثانية وتعرض مرة واحدة في الجلسة.'
+                        : 'Popup flottant élégant avec image 250x250, texte animé et fermeture automatique après 30 secondes.'}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-xs font-bold ${popupConfig.enabled ? 'text-emerald-700' : 'text-slate-500'}`}>
+                      {popupConfig.enabled
+                        ? language === 'ar' ? 'مُفعّل' : 'Activé'
+                        : language === 'ar' ? 'مُعطّل' : 'Désactivé'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPopupConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                      aria-label="Activer le Popup Promotionnel"
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                        popupConfig.enabled ? 'bg-emerald-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                          popupConfig.enabled ? (language === 'ar' ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <form onSubmit={handleSavePopupBanner} className="lg:col-span-7 space-y-5 bg-white border border-slate-200 p-6 rounded-3xl shadow-xs">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                        {language === 'ar' ? 'عنوان العرض (Titre)' : 'Titre'}
+                      </label>
+                      <input
+                        type="text"
+                        value={popupConfig.title}
+                        onChange={(e) => setPopupConfig({ ...popupConfig, title: e.target.value })}
+                        placeholder="Ex: Offre Spéciale Souss-Massa !"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                        {language === 'ar' ? 'الوصف (Description)' : 'Description'}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={popupConfig.description}
+                        onChange={(e) => setPopupConfig({ ...popupConfig, description: e.target.value })}
+                        placeholder="Ex: Profitez de nos meilleures opportunités immobilières et auto à Agadir."
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 resize-none"
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-xs font-bold text-slate-800">
+                        {language === 'ar' ? 'صورة 250x250 (رابط أو رفع من الجهاز)' : 'Image 250x250 (URL ou fichier local)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={popupConfig.imageUrl}
+                        onChange={(e) => setPopupConfig({ ...popupConfig, imageUrl: e.target.value })}
+                        placeholder="https://images.unsplash.com/..."
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                      />
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors border border-slate-200">
+                        <Upload className="w-3.5 h-3.5 text-slate-600" />
+                        <span>{language === 'ar' ? 'رفع صورة 250x250' : 'Charger une image 250x250'}</span>
+                        <input type="file" accept="image/*" onChange={handlePopupImageUpload} className="hidden" />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                          {language === 'ar' ? 'رابط الوجهة (URL de destination)' : 'URL de destination'}
+                        </label>
+                        <input
+                          type="text"
+                          value={popupConfig.targetUrl}
+                          onChange={(e) => setPopupConfig({ ...popupConfig, targetUrl: e.target.value })}
+                          placeholder="https://votre-lien.com"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-mono text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                          {language === 'ar' ? 'المدة (ثانية)' : 'Durée (secondes)'}
+                        </label>
+                        <input
+                          type="number"
+                          min={5}
+                          max={300}
+                          value={popupConfig.durationSeconds}
+                          onChange={(e) =>
+                            setPopupConfig({
+                              ...popupConfig,
+                              durationSeconds: Math.max(5, Number(e.target.value) || 30),
+                            })
+                          }
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-mono text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end pt-2">
+                      <button
+                        type="submit"
+                        disabled={isSavingPopup}
+                        className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center gap-2 disabled:opacity-60"
+                      >
+                        {isSavingPopup ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                        <span>{language === 'ar' ? 'حفظ النافذة المنبثقة' : 'Enregistrer le Popup'}</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="lg:col-span-5 bg-slate-50 border border-slate-200 p-5 rounded-3xl space-y-3">
+                    <div className="text-xs font-bold text-slate-700">
+                      {language === 'ar' ? 'معاينة Popup (250x250) :' : 'Aperçu du Popup (250x250) :'}
+                    </div>
+                    {popupConfig.enabled && (popupConfig.imageUrl || popupConfig.title || popupConfig.description) ? (
+                      <PopupBannerModal popupBanner={popupConfig} language={language} previewMode />
+                    ) : (
+                      <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center text-xs text-slate-400">
+                        {language === 'ar'
+                          ? 'النافذة المنبثقة معطلة حالياً ولن تظهر للزوار.'
+                          : 'Popup désactivé — masqué pour les visiteurs.'}
                       </div>
                     )}
                   </div>
