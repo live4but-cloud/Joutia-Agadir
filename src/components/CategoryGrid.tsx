@@ -85,7 +85,7 @@ export const CategoryGrid: React.FC<CategoryGridProps> = ({
               </span>
 
               <span className={`text-[10px] mt-1 font-medium ${isSelected ? 'text-emerald-100' : 'text-slate-400'}`}>
-                {cat.count} {language === 'ar' ? 'إعلان' : 'annonces'}
+                {cat.count} {language === 'ar' ? 'إعلان' : cat.count === 1 ? 'annonce' : 'annonces'}
               </span>
             </button>
           );

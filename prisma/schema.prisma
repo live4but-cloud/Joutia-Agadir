@@ -89,6 +89,15 @@ model TopBanner {
   updatedAt     DateTime @updatedAt
 }
 
+model SponsoredBanner {
+  id        String   @id @default("default")
+  enabled   Boolean  @default(false)
+  title     String   @default("Sponsorisé")
+  imageUrl  String   @default("")
+  targetUrl String   @default("")
+  updatedAt DateTime @updatedAt
+}
+
 model Favorite {
   id        String   @id @default(cuid())
   userId    String

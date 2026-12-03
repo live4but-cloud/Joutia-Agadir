@@ -36,7 +36,7 @@ import {
   CheckCircle2,
   Loader2
 } from 'lucide-react';
-import { CityZone, Listing, Language, Category, TopBannerConfig } from '../types';
+import { CityZone, Listing, Language, Category, TopBannerConfig, SponsoredBannerConfig } from '../types';
 import { DEFAULT_TOP_BANNER } from '../data/initialData';
 import { TopAnnouncementBanner } from './TopAnnouncementBanner';
 import { authFetch } from '../utils/auth';
@@ -47,11 +47,13 @@ interface AdminPageProps {
   cities: CityZone[];
   categories: Category[];
   currentBanner?: TopBannerConfig;
+  currentSponsoredBanner?: SponsoredBannerConfig;
   onBack: () => void;
   onLocationsUpdated: (newLocations: CityZone[]) => void;
   onListingStatusChanged: (id: string, newStatus: 'active' | 'sold') => void;
   onListingDeleted: (id: string) => void;
   onBannerUpdated?: (banner: TopBannerConfig) => void;
+  onSponsoredBannerUpdated?: (banner: SponsoredBannerConfig) => void;
 }
 
 export interface AdSenseConfig {
@@ -127,19 +129,29 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   cities,
   categories,
   currentBanner,
+  currentSponsoredBanner,
   onBack,
   onLocationsUpdated,
   onListingStatusChanged,
   onListingDeleted,
-  onBannerUpdated
+  onBannerUpdated,
+  onSponsoredBannerUpdated
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'banner' | 'locations' | 'listings' | 'adsense'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'banner' | 'sponsored-banner' | 'locations' | 'listings' | 'adsense'>('overview');
   
   // Top Banner State
   const [bannerConfig, setBannerConfig] = useState<TopBannerConfig>(() => currentBanner || getStoredBannerConfig());
   const [isSavingBanner, setIsSavingBanner] = useState(false);
   const [bannerSaveSuccess, setBannerSaveSuccess] = useState(false);
   const [previewTabLang, setPreviewTabLang] = useState<'fr' | 'ar'>('fr');
+
+  // Listing-Detail Sponsored Banner State
+  const [sponsoredConfig, setSponsoredConfig] = useState<SponsoredBannerConfig>(() =>
+    currentSponsoredBanner || { enabled: false, title: 'Sponsorisé', imageUrl: '', targetUrl: '' }
+  );
+  const [isSavingSponsored, setIsSavingSponsored] = useState(false);
+  const [sponsoredSaveSuccess, setSponsoredSaveSuccess] = useState(false);
+  const [sponsoredSaveError, setSponsoredSaveError] = useState('');
 
   // AdSense State
   const [adSenseConfig, setAdSenseConfig] = useState<AdSenseConfig>(getStoredAdSenseConfig);
@@ -167,6 +179,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
       setBannerConfig(currentBanner);
     }
   }, [currentBanner]);
+
+  useEffect(() => {
+    if (currentSponsoredBanner) {
+      setSponsoredConfig(currentSponsoredBanner);
+    }
+  }, [currentSponsoredBanner]);
 
   useEffect(() => {
     setAdSenseConfig(getStoredAdSenseConfig());
@@ -233,6 +251,53 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const handleResetDefaultBanner = () => {
     if (confirm(language === 'ar' ? 'هل تريد استعادة الإعدادات الافتراضية للبانر؟' : 'Rétablir la bannière par défaut ?')) {
       setBannerConfig(DEFAULT_TOP_BANNER);
+    }
+  };
+
+  // Save Listing-Detail Sponsored Banner
+  const handleSaveSponsoredBanner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingSponsored(true);
+    setSponsoredSaveError('');
+    setSponsoredSaveSuccess(false);
+
+    try {
+      const res = await authFetch('/api/settings/sponsored-banner', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sponsoredConfig),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setSponsoredSaveError(json.error || 'Erreur lors de la sauvegarde.');
+        return;
+      }
+      if (json.data) {
+        setSponsoredConfig(json.data);
+        onSponsoredBannerUpdated?.(json.data);
+      }
+      setSponsoredSaveSuccess(true);
+      setTimeout(() => setSponsoredSaveSuccess(false), 3500);
+    } catch {
+      setSponsoredSaveError('Erreur de connexion au serveur.');
+    } finally {
+      setIsSavingSponsored(false);
+    }
+  };
+
+  const handleSponsoredImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        if (event.target?.result) {
+          setSponsoredConfig((prev) => ({
+            ...prev,
+            imageUrl: event.target!.result as string,
+          }));
+        }
+      };
+      reader.readAsDataURL(file);
     }
   };
 
@@ -516,6 +581,23 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             <span>{language === 'ar' ? 'إدارة الإعلانات' : 'Toutes les Annonces'}</span>
             <span className="bg-slate-200 text-slate-700 text-[10px] px-2 py-0.5 rounded-full font-bold">
               {listings.length}
+            </span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('sponsored-banner')}
+            className={`flex items-center gap-2 px-4 py-3 rounded-t-xl font-bold text-xs sm:text-sm transition-all cursor-pointer border-b-2 whitespace-nowrap ${
+              activeTab === 'sponsored-banner'
+                ? 'bg-white text-amber-900 border-amber-500 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-white/50'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-amber-500" />
+            <span>{language === 'ar' ? 'البانر الممول (صفحة الإعلان)' : 'Sponsorisé (Détail Annonce)'}</span>
+            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+              sponsoredConfig.enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+            }`}>
+              {sponsoredConfig.enabled ? (language === 'ar' ? 'مُفعّل' : 'Actif') : (language === 'ar' ? 'مُعطّل' : 'Inactif')}
             </span>
           </button>
 
@@ -1379,6 +1461,155 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2B: LISTING-DETAIL SPONSORED BANNER */}
+          {activeTab === 'sponsored-banner' && (
+            <div className="space-y-6">
+              {sponsoredSaveSuccess && (
+                <div className="bg-emerald-50 border border-emerald-300 text-emerald-900 p-4 rounded-2xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold animate-in fade-in">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>
+                    {language === 'ar'
+                      ? 'تم حفظ إعدادات البانر الممول لصفحات الإعلانات بنجاح!'
+                      : 'Bannière sponsorisée des fiches annonces enregistrée en base de données !'}
+                  </span>
+                </div>
+              )}
+
+              {sponsoredSaveError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                  <span>{sponsoredSaveError}</span>
+                </div>
+              )}
+
+              <div className="bg-gradient-to-r from-amber-50 via-white to-orange-50 border border-amber-200 p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900">
+                    {language === 'ar' ? 'البانر الممول داخل صفحة تفاصيل الإعلان' : 'Bannière Sponsorisée (Page Détail Annonce)'}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {language === 'ar'
+                      ? 'مستقل تماماً عن Google AdSense. يظهر أسفل وصف الإعلان عند تفعيله.'
+                      : 'Indépendante de Google AdSense. Affichée sous la description des annonces lorsque activée.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-3 shrink-0">
+                  <span className={`text-xs font-bold ${sponsoredConfig.enabled ? 'text-emerald-700' : 'text-slate-500'}`}>
+                    {sponsoredConfig.enabled ? (language === 'ar' ? 'مُفعّل' : 'Activée') : (language === 'ar' ? 'مُعطّل' : 'Désactivée')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSponsoredConfig((prev) => ({ ...prev, enabled: !prev.enabled }))}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                      sponsoredConfig.enabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                        sponsoredConfig.enabled ? (language === 'ar' ? '-translate-x-5' : 'translate-x-5') : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <form onSubmit={handleSaveSponsoredBanner} className="lg:col-span-7 space-y-5 bg-white border border-slate-200 p-6 rounded-3xl shadow-xs">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                      {language === 'ar' ? 'العنوان / الشارة (Label)' : 'Titre / Libellé du badge'}
+                    </label>
+                    <input
+                      type="text"
+                      value={sponsoredConfig.title}
+                      onChange={(e) => setSponsoredConfig({ ...sponsoredConfig, title: e.target.value })}
+                      placeholder="Sponsorisé"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold text-slate-800">
+                      {language === 'ar' ? 'رابط الصورة أو رفع ملف' : "URL de l'image ou fichier local"}
+                    </label>
+                    <input
+                      type="text"
+                      value={sponsoredConfig.imageUrl}
+                      onChange={(e) => setSponsoredConfig({ ...sponsoredConfig, imageUrl: e.target.value })}
+                      placeholder="https://images.unsplash.com/..."
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                    />
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition-colors border border-slate-200">
+                      <Upload className="w-3.5 h-3.5 text-slate-600" />
+                      <span>{language === 'ar' ? 'رفع صورة من الجهاز' : 'Charger une image'}</span>
+                      <input type="file" accept="image/*" onChange={handleSponsoredImageUpload} className="hidden" />
+                    </label>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-800 mb-1.5">
+                      {language === 'ar' ? 'رابط الوجهة (Destination URL)' : 'Lien de destination (Target URL)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={sponsoredConfig.targetUrl}
+                      onChange={(e) => setSponsoredConfig({ ...sponsoredConfig, targetUrl: e.target.value })}
+                      placeholder="https://votre-partenaire.com"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-mono text-slate-800 focus:outline-hidden focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600"
+                    />
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="submit"
+                      disabled={isSavingSponsored}
+                      className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center gap-2 disabled:opacity-60"
+                    >
+                      {isSavingSponsored ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                      <span>{language === 'ar' ? 'حفظ البانر الممول' : 'Enregistrer la bannière'}</span>
+                    </button>
+                  </div>
+                </form>
+
+                <div className="lg:col-span-5 bg-slate-50 border border-slate-200 p-5 rounded-3xl space-y-3">
+                  <div className="text-xs font-bold text-slate-700">
+                    {language === 'ar' ? 'معاينة داخل صفحة الإعلان :' : 'Aperçu sur la fiche annonce :'}
+                  </div>
+                  {sponsoredConfig.enabled && (sponsoredConfig.imageUrl || sponsoredConfig.title) ? (
+                    <div className="bg-white rounded-2xl border border-amber-200 overflow-hidden shadow-xs">
+                      <div className="flex items-center justify-between px-3.5 py-2 bg-amber-50/70 border-b border-amber-100">
+                        <span className="bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase">
+                          {sponsoredConfig.title || 'Sponsorisé'}
+                        </span>
+                        {sponsoredConfig.targetUrl && (
+                          <ExternalLink className="w-3.5 h-3.5 text-amber-700" />
+                        )}
+                      </div>
+                      {sponsoredConfig.imageUrl ? (
+                        <img
+                          src={sponsoredConfig.imageUrl}
+                          alt={sponsoredConfig.title || 'Sponsorisé'}
+                          className="w-full h-44 object-cover"
+                        />
+                      ) : (
+                        <div className="h-32 flex items-center justify-center text-xs text-slate-400">
+                          Aucune image configurée
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center text-xs text-slate-400">
+                      {language === 'ar'
+                        ? 'البانر معطل حالياً ولن يظهر للزوار.'
+                        : 'Bannière désactivée — masquée sur les annonces.'}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

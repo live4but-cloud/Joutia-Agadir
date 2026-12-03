@@ -12,7 +12,7 @@ import { AdminPage } from './components/AdminPage';
 import { AdminLoginGate } from './components/AdminLoginGate';
 import { AuthModal } from './components/AuthModal';
 import { Footer } from './components/Footer';
-import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig } from './types';
+import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig, SponsoredBannerConfig } from './types';
 import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './data/initialData';
 import { translations } from './i18n/translations';
 import { generateListingSlug, extractIdFromSlug, getListingPath } from './utils/slug';
@@ -25,10 +25,18 @@ export default function App() {
 
   // Core Data States
   const [listings, setListings] = useState<Listing[]>(INITIAL_LISTINGS);
-  const [categories, setCategories] = useState<Category[]>(CATEGORIES);
+  const [categories, setCategories] = useState<Category[]>(() =>
+    CATEGORIES.map((cat) => ({ ...cat, count: 0 }))
+  );
   const [cities, setCities] = useState<CityZone[]>(CITY_ZONES);
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [sponsoredBanner, setSponsoredBanner] = useState<SponsoredBannerConfig>({
+    enabled: false,
+    title: 'Sponsorisé',
+    imageUrl: '',
+    targetUrl: '',
+  });
 
   // Top Announcement Banner State (configured via Admin Dashboard)
   const [topBanner, setTopBanner] = useState<TopBannerConfig>(() => {
@@ -167,7 +175,10 @@ export default function App() {
     try {
       const params = new URLSearchParams();
       if (filters.query) params.append('query', filters.query);
-      if (filters.category && filters.category !== 'all') params.append('category', filters.category);
+      if (filters.category && filters.category !== 'all') {
+        params.append('category', filters.category);
+        params.append('status', 'active');
+      }
       if (filters.city && filters.city !== 'all') params.append('city', filters.city);
       if (filters.neighborhood && filters.neighborhood !== 'all') params.append('neighborhood', filters.neighborhood);
       if (filters.condition && filters.condition !== 'all') params.append('condition', filters.condition);
@@ -220,6 +231,36 @@ export default function App() {
     }
   };
 
+  // Fetch categories with live DB counts
+  const fetchCategories = async () => {
+    try {
+      const res = await authFetch('/api/categories');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data)) {
+          setCategories(json.data);
+        }
+      }
+    } catch {
+      // Keep current categories
+    }
+  };
+
+  // Fetch listing-detail sponsored banner settings
+  const fetchSponsoredBanner = async () => {
+    try {
+      const res = await authFetch('/api/settings/sponsored-banner');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          setSponsoredBanner(json.data);
+        }
+      }
+    } catch {
+      // Keep default disabled state
+    }
+  };
+
   // Fetch authenticated user's favorites from backend
   const fetchFavorites = async () => {
     if (!currentUser || !getAuthToken()) {
@@ -244,6 +285,8 @@ export default function App() {
   useEffect(() => {
     fetchLocations();
     fetchBanner();
+    fetchCategories();
+    fetchSponsoredBanner();
 
     if (getAuthToken()) {
       authFetch('/api/auth/me')
@@ -382,10 +425,38 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Site logo click: navigate home and reset active search/category/views
+  const handleGoHome = () => {
+    setSelectedListing(null);
+    setActiveListingSlug(null);
+    setIsPostingAd(false);
+    setIsAdminOpen(false);
+    setIsDashboardOpen(false);
+    setIsAuthOpen(false);
+    handleResetFilters();
+    window.history.pushState({}, '', '/');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Category selection: navigate to listings view and filter active listings
+  const handleSelectCategory = (category: string) => {
+    if (selectedListing || activeListingSlug || isPostingAd || isAdminOpen) {
+      handleBackToHome();
+    }
+    updateFilters({ category });
+    setTimeout(() => {
+      const el = document.getElementById('listings-grid');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+      }
+    }, 50);
+  };
+
   // Callback when a new ad is created
   const handleAdCreated = (newListing: Listing) => {
     setListings(prev => [newListing, ...prev]);
     setUserCreatedAdIds(prev => [newListing.id, ...prev]);
+    fetchCategories();
   };
 
   // Delete listing from user dashboard
@@ -394,6 +465,7 @@ export default function App() {
     setUserCreatedAdIds(prev => prev.filter(item => item !== id));
     try {
       await authFetch(`/api/listings/${id}`, { method: 'DELETE' });
+      fetchCategories();
     } catch (err) {
       // Ignored
     }
@@ -408,6 +480,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
       });
+      fetchCategories();
     } catch (err) {
       // Ignored
     }
@@ -456,6 +529,7 @@ export default function App() {
         favoriteCount={favoriteIds.length}
         selectedCity={filters.city}
         onSelectCity={(city) => updateFilters({ city })}
+        onGoHome={handleGoHome}
       />
 
       {/* Conditional: Dedicated Listing Page OR Dedicated Post Ad Page OR Dedicated Admin Dashboard Page OR Main Catalog */}
@@ -468,6 +542,7 @@ export default function App() {
           onToggleFavorite={handleToggleFavorite}
           onSelectListing={handleSelectListing}
           relatedListings={listings.filter((l) => l.id !== selectedListing.id && (l.city === selectedListing.city || l.category === selectedListing.category))}
+          sponsoredBanner={sponsoredBanner}
         />
       ) : isPostingAd ? (
         <PostAdPage
@@ -486,11 +561,13 @@ export default function App() {
             cities={cities}
             categories={categories}
             currentBanner={topBanner}
+            currentSponsoredBanner={sponsoredBanner}
             onBack={handleBackToHome}
             onLocationsUpdated={(newLocs) => setCities(newLocs)}
             onListingStatusChanged={handleToggleListingStatus}
             onListingDeleted={handleDeleteListing}
             onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
+            onSponsoredBannerUpdated={(newSponsored) => setSponsoredBanner(newSponsored)}
           />
         ) : (
           <AdminLoginGate
@@ -525,7 +602,7 @@ export default function App() {
           <CategoryGrid
             categories={categories}
             selectedCategory={filters.category}
-            onSelectCategory={(category) => updateFilters({ category })}
+            onSelectCategory={handleSelectCategory}
             language={language}
           />
 
@@ -633,15 +710,11 @@ export default function App() {
       <Footer
         language={language}
         onSelectCity={(city) => {
-          if (selectedListing || isPostingAd) handleBackToHome();
+          if (selectedListing || activeListingSlug || isPostingAd || isAdminOpen) handleBackToHome();
           updateFilters({ city });
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onSelectCategory={(category) => {
-          if (selectedListing || isPostingAd) handleBackToHome();
-          updateFilters({ category });
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onSelectCategory={handleSelectCategory}
         onOpenAdmin={currentUser?.role === 'admin' ? handleOpenAdmin : undefined}
       />
 

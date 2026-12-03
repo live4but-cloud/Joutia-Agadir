@@ -91,4 +91,11 @@ export interface TopBannerConfig {
   styleVariant?: 'gradient' | 'card' | 'glow';
 }
 
+export interface SponsoredBannerConfig {
+  enabled: boolean;
+  title: string;
+  imageUrl: string;
+  targetUrl: string;
+}
+
 

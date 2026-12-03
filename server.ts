@@ -7,7 +7,14 @@ import pg from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from './src/generated/prisma/client.ts';
 import { CATEGORIES, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
-import { Listing as ListingDto, TopBannerConfig, UserProfile } from './src/types.ts';
+import { Listing as ListingDto, SponsoredBannerConfig, TopBannerConfig, UserProfile } from './src/types.ts';
+
+const DEFAULT_SPONSORED_BANNER: SponsoredBannerConfig = {
+  enabled: false,
+  title: 'Sponsorisé',
+  imageUrl: '',
+  targetUrl: '',
+};
 
 const { Pool } = pg;
 
@@ -407,9 +414,82 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  // Categories
-  app.get('/api/categories', (_req: Request, res: Response) => {
-    res.json({ success: true, data: CATEGORIES });
+  // Listing-Detail Sponsored Banner Settings API (separate from Google AdSense)
+  app.get('/api/settings/sponsored-banner', async (_req: Request, res: Response) => {
+    try {
+      const banner = await prisma.sponsoredBanner.findUnique({ where: { id: 'default' } });
+      res.json({
+        success: true,
+        data: banner
+          ? {
+              enabled: banner.enabled,
+              title: banner.title,
+              imageUrl: banner.imageUrl,
+              targetUrl: banner.targetUrl,
+            }
+          : DEFAULT_SPONSORED_BANNER,
+      });
+    } catch (err) {
+      console.error('Error fetching sponsored banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to load sponsored banner' });
+    }
+  });
+
+  app.put('/api/settings/sponsored-banner', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const existing = await prisma.sponsoredBanner.findUnique({ where: { id: 'default' } });
+      const enabled = body.enabled !== undefined ? Boolean(body.enabled) : (existing?.enabled ?? false);
+      const title = body.title !== undefined ? String(body.title).trim() : (existing?.title ?? 'Sponsorisé');
+      const imageUrl = body.imageUrl !== undefined ? String(body.imageUrl).trim() : (existing?.imageUrl ?? '');
+      const targetUrl = body.targetUrl !== undefined ? String(body.targetUrl).trim() : (existing?.targetUrl ?? '');
+
+      const saved = await prisma.sponsoredBanner.upsert({
+        where: { id: 'default' },
+        update: { enabled, title, imageUrl, targetUrl },
+        create: { id: 'default', enabled, title, imageUrl, targetUrl },
+      });
+
+      res.json({
+        success: true,
+        data: {
+          enabled: saved.enabled,
+          title: saved.title,
+          imageUrl: saved.imageUrl,
+          targetUrl: saved.targetUrl,
+        },
+        message: 'Bannière sponsorisée mise à jour avec succès',
+      });
+    } catch (err) {
+      console.error('Error saving sponsored banner:', err);
+      res.status(500).json({ success: false, error: 'Failed to update sponsored banner' });
+    }
+  });
+
+  // Categories with live active listing counts from PostgreSQL
+  app.get('/api/categories', async (_req: Request, res: Response) => {
+    try {
+      const grouped = await prisma.listing.groupBy({
+        by: ['category'],
+        where: { status: 'active' },
+        _count: { _all: true },
+      });
+
+      const countMap = new Map<string, number>();
+      for (const row of grouped) {
+        countMap.set(row.category, row._count._all);
+      }
+
+      const data = CATEGORIES.map((cat) => ({
+        ...cat,
+        count: countMap.get(cat.id) ?? 0,
+      }));
+
+      res.json({ success: true, data });
+    } catch (err) {
+      console.error('Error fetching categories:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch categories' });
+    }
   });
 
   // Locations & Zones
@@ -539,10 +619,15 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       maxPrice,
       condition,
       sellerType,
+      status,
       sortBy,
     } = req.query;
 
     const andConditions: Prisma.ListingWhereInput[] = [];
+
+    if (status === 'active' || status === 'sold') {
+      andConditions.push({ status });
+    }
 
     if (query && typeof query === 'string' && query.trim() !== '') {
       const q = query.trim();

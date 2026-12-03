@@ -16,11 +16,11 @@ import {
   Home,
   CheckCircle2,
   Clock,
-  Sparkles
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
-import { Listing, Language } from '../types';
+import { Listing, Language, SponsoredBannerConfig } from '../types';
 import { translations } from '../i18n/translations';
-import { AdSenseSlot } from './AdSenseSlot';
 
 interface ListingDetailPageProps {
   listing: Listing;
@@ -30,6 +30,16 @@ interface ListingDetailPageProps {
   onToggleFavorite: (id: string) => void;
   onSelectListing: (listing: Listing) => void;
   relatedListings?: Listing[];
+  sponsoredBanner?: SponsoredBannerConfig;
+}
+
+function normalizeTargetUrl(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('#') || trimmed.startsWith('/') || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
 }
 
 export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
@@ -39,7 +49,8 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
   isFavorite,
   onToggleFavorite,
   onSelectListing,
-  relatedListings = []
+  relatedListings = [],
+  sponsoredBanner
 }) => {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [phoneRevealed, setPhoneRevealed] = useState(false);
@@ -290,8 +301,49 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
             </div>
           </div>
 
-          {/* AdSense In-Article Banner */}
-          <AdSenseSlot type="infeed" language={language} slotId="ca-pub-detail-page-slot" />
+          {/* Admin-Controlled Custom Sponsored Banner (shown only when enabled) */}
+          {sponsoredBanner?.enabled && (sponsoredBanner.imageUrl || sponsoredBanner.title) && (() => {
+            const href = normalizeTargetUrl(sponsoredBanner.targetUrl);
+            const label = sponsoredBanner.title || t.sponsored;
+            const content = (
+              <div className="bg-white rounded-3xl border border-amber-200 overflow-hidden shadow-xs hover:shadow-md transition-shadow group">
+                <div className="flex items-center justify-between px-4 py-2.5 bg-amber-50/70 border-b border-amber-100">
+                  <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider">
+                    {label}
+                  </span>
+                  {href && (
+                    <span className="text-[11px] font-semibold text-amber-800 flex items-center gap-1 group-hover:underline">
+                      <span>{language === 'ar' ? 'زيارة الرابط' : 'Découvrir'}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+                {sponsoredBanner.imageUrl && (
+                  <div className="w-full max-h-72 overflow-hidden bg-slate-100">
+                    <img
+                      src={sponsoredBanner.imageUrl}
+                      alt={label}
+                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      referrerPolicy="no-referrer"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+
+            return href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block"
+              >
+                {content}
+              </a>
+            ) : (
+              content
+            );
+          })()}
 
           {/* Safety Advisory Banner */}
           <div className="bg-amber-50 rounded-3xl p-5 border border-amber-200 flex items-start gap-4">

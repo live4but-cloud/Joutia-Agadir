@@ -14,6 +14,7 @@ interface NavbarProps {
   favoriteCount: number;
   selectedCity: string;
   onSelectCity: (city: string) => void;
+  onGoHome?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -26,7 +27,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAdmin,
   favoriteCount,
   selectedCity,
-  onSelectCity
+  onSelectCity,
+  onGoHome
 }) => {
   const t = translations[language];
 
@@ -60,8 +62,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Brand Logo */}
         <div 
           onClick={() => {
-            onSelectCity('all');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            if (onGoHome) {
+              onGoHome();
+            } else {
+              onSelectCity('all');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
           }}
           className="flex items-center gap-2.5 cursor-pointer select-none group"
         >

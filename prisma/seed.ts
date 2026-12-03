@@ -128,6 +128,19 @@ async function main() {
     },
   });
 
+  // 3b. Seed SponsoredBanner (singleton, disabled by default until configured in Admin)
+  await prisma.sponsoredBanner.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: {
+      id: 'default',
+      enabled: false,
+      title: 'Sponsorisé',
+      imageUrl: '',
+      targetUrl: '',
+    },
+  });
+
   // 4. Seed initial Listings
   for (const item of INITIAL_LISTINGS) {
     const ownerId = DEFAULT_USER_AD_IDS.has(item.id) ? defaultUser.id : null;
