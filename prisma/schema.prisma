@@ -15,6 +15,7 @@ model User {
   phone       String
   city        String
   sellerType  String     @default("particulier")
+  role        String     @default("user")
   avatarUrl   String?
   memberSince String
   listings    Listing[]

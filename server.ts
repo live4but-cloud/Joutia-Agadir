@@ -27,11 +27,13 @@ const JWT_EXPIRES_IN = '7d';
 interface JwtPayload {
   userId: string;
   email: string;
+  role: string;
 }
 
 interface AuthenticatedRequest extends Request {
   userId?: string;
   userEmail?: string;
+  userRole?: string;
 }
 
 function parseCookies(cookieHeader?: string): Record<string, string> {
@@ -60,8 +62,8 @@ function extractToken(req: Request): string | null {
   return cookies[AUTH_COOKIE_NAME] || null;
 }
 
-function signAuthToken(user: { id: string; email: string }): string {
-  return jwt.sign({ userId: user.id, email: user.email }, JWT_SECRET, {
+function signAuthToken(user: { id: string; email: string; role: string }): string {
+  return jwt.sign({ userId: user.id, email: user.email, role: user.role }, JWT_SECRET, {
     expiresIn: JWT_EXPIRES_IN,
   });
 }
@@ -83,6 +85,7 @@ function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunct
       const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
       req.userId = decoded.userId;
       req.userEmail = decoded.email;
+      req.userRole = decoded.role;
     } catch {
       // Invalid or expired token is ignored on optional-auth routes
     }
@@ -101,6 +104,40 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
     const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
     req.userId = decoded.userId;
     req.userEmail = decoded.email;
+    req.userRole = decoded.role;
+    next();
+  } catch {
+    res.status(401).json({ success: false, error: 'Session expirée ou jeton invalide' });
+  }
+}
+
+async function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+  const token = extractToken(req);
+  if (!token) {
+    res.status(401).json({ success: false, error: 'Authentification administrateur requise' });
+    return;
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as JwtPayload;
+    if (decoded.role !== 'admin') {
+      res.status(403).json({ success: false, error: 'Accès refusé : droits administrateur requis' });
+      return;
+    }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { id: true, role: true },
+    });
+
+    if (!dbUser || dbUser.role !== 'admin') {
+      res.status(403).json({ success: false, error: 'Accès refusé : droits administrateur requis' });
+      return;
+    }
+
+    req.userId = decoded.userId;
+    req.userEmail = decoded.email;
+    req.userRole = dbUser.role;
     next();
   } catch {
     res.status(401).json({ success: false, error: 'Session expirée ou jeton invalide' });
@@ -114,6 +151,7 @@ function sanitizeUser(user: {
   phone: string;
   city: string;
   sellerType: string;
+  role: string;
   avatarUrl: string | null;
   memberSince: string;
 }): UserProfile {
@@ -124,6 +162,7 @@ function sanitizeUser(user: {
     phone: user.phone,
     city: user.city,
     sellerType: user.sellerType as UserProfile['sellerType'],
+    role: user.role === 'admin' ? 'admin' : 'user',
     avatarUrl: user.avatarUrl ?? undefined,
     memberSince: user.memberSince,
   };
@@ -260,7 +299,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  app.post('/api/banner', async (req: Request, res: Response) => {
+  app.post('/api/banner', requireAdmin, async (req: Request, res: Response) => {
     try {
       const existing = await prisma.topBanner.findUnique({ where: { id: 'default' } });
       const base = existing ? formatBanner(existing) : DEFAULT_TOP_BANNER;
@@ -333,7 +372,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  app.post('/api/locations', async (req: Request, res: Response) => {
+  app.post('/api/locations', requireAdmin, async (req: Request, res: Response) => {
     const { nameFr, nameAr, neighborhoodsFr, neighborhoodsAr } = req.body;
     if (!nameFr || !nameAr) {
       res.status(400).json({ success: false, error: 'City name in French and Arabic is required' });
@@ -363,7 +402,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  app.put('/api/locations/:id', async (req: Request, res: Response) => {
+  app.put('/api/locations/:id', requireAdmin, async (req: Request, res: Response) => {
     const { id } = req.params;
     const { nameFr, nameAr, neighborhoodsFr, neighborhoodsAr } = req.body;
 
@@ -393,7 +432,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  app.delete('/api/locations/:id', async (req: Request, res: Response) => {
+  app.delete('/api/locations/:id', requireAdmin, async (req: Request, res: Response) => {
     const { id } = req.params;
 
     try {
@@ -613,8 +652,8 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
   });
 
-  // Update listing status (active / sold)
-  app.put('/api/listings/:id/status', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  // Update listing status (active / sold) - requires owner or admin
+  app.put('/api/listings/:id/status', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
     const { status } = req.body;
 
@@ -624,6 +663,23 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     }
 
     try {
+      const [listing, actor] = await Promise.all([
+        prisma.listing.findUnique({ where: { id }, select: { id: true, userId: true } }),
+        prisma.user.findUnique({ where: { id: req.userId! }, select: { role: true } }),
+      ]);
+
+      if (!listing) {
+        res.status(404).json({ success: false, error: 'Listing not found' });
+        return;
+      }
+
+      const isAdmin = actor?.role === 'admin';
+      const isOwner = Boolean(listing.userId && listing.userId === req.userId);
+      if (!isAdmin && !isOwner) {
+        res.status(403).json({ success: false, error: 'Action réservée au propriétaire ou à l\'administrateur' });
+        return;
+      }
+
       const updated = await prisma.listing.update({
         where: { id },
         data: { status },
@@ -631,27 +687,36 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
       res.json({ success: true, data: formatListing(updated) });
     } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-        res.status(404).json({ success: false, error: 'Listing not found' });
-        return;
-      }
       console.error('Error updating listing status:', err);
       res.status(500).json({ success: false, error: 'Failed to update listing status' });
     }
   });
 
-  // Delete listing
-  app.delete('/api/listings/:id', optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+  // Delete listing - requires owner or admin
+  app.delete('/api/listings/:id', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const { id } = req.params;
 
     try {
-      await prisma.listing.delete({ where: { id } });
-      res.json({ success: true, message: 'Listing deleted successfully' });
-    } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      const [listing, actor] = await Promise.all([
+        prisma.listing.findUnique({ where: { id }, select: { id: true, userId: true } }),
+        prisma.user.findUnique({ where: { id: req.userId! }, select: { role: true } }),
+      ]);
+
+      if (!listing) {
         res.status(404).json({ success: false, error: 'Listing not found' });
         return;
       }
+
+      const isAdmin = actor?.role === 'admin';
+      const isOwner = Boolean(listing.userId && listing.userId === req.userId);
+      if (!isAdmin && !isOwner) {
+        res.status(403).json({ success: false, error: 'Action réservée au propriétaire ou à l\'administrateur' });
+        return;
+      }
+
+      await prisma.listing.delete({ where: { id } });
+      res.json({ success: true, message: 'Listing deleted successfully' });
+    } catch (err) {
       console.error('Error deleting listing:', err);
       res.status(500).json({ success: false, error: 'Failed to delete listing' });
     }
@@ -747,6 +812,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
           phone: phone ? String(phone).trim() : '0600000000',
           city: city ? String(city).trim() : 'Agadir Ville',
           sellerType: sellerType === 'professionnel' ? 'professionnel' : 'particulier',
+          role: 'user',
           memberSince: "Aujourd'hui",
         },
       });
@@ -789,6 +855,21 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     } catch (err) {
       console.error('Error logging in:', err);
       res.status(500).json({ success: false, error: 'Erreur lors de la connexion' });
+    }
+  });
+
+  // Auth: Current user session
+  app.get('/api/auth/me', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const user = await prisma.user.findUnique({ where: { id: req.userId! } });
+      if (!user) {
+        res.status(404).json({ success: false, error: 'Utilisateur non trouvé' });
+        return;
+      }
+      res.json({ success: true, user: sanitizeUser(user) });
+    } catch (err) {
+      console.error('Error fetching current user:', err);
+      res.status(500).json({ success: false, error: 'Erreur lors de la récupération du profil' });
     }
   });
 

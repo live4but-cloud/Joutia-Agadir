@@ -70,6 +70,7 @@ export interface UserProfile {
   phone: string;
   city: string;
   sellerType: SellerType;
+  role?: 'user' | 'admin';
   avatarUrl?: string;
   memberSince: string;
 }

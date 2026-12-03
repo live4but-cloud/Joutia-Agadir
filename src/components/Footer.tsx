@@ -144,14 +144,16 @@ export const Footer: React.FC<FooterProps> = ({
           </div>
           <div className="flex items-center gap-3">
             {onOpenAdmin && (
-              <button
-                onClick={onOpenAdmin}
-                className="text-slate-400 hover:text-emerald-400 transition-colors font-medium cursor-pointer"
-              >
-                {language === 'ar' ? 'لوحة تحكم الإدارة (Admin Dashboard)' : 'Tableau de bord Administrateur'}
-              </button>
+              <>
+                <button
+                  onClick={onOpenAdmin}
+                  className="text-slate-400 hover:text-emerald-400 transition-colors font-medium cursor-pointer"
+                >
+                  {language === 'ar' ? 'لوحة تحكم الإدارة (Admin Dashboard)' : 'Tableau de bord Administrateur'}
+                </button>
+                <span className="text-slate-700">•</span>
+              </>
             )}
-            <span className="text-slate-700">•</span>
             <div className="flex items-center gap-1 text-slate-400">
               <span>Fait avec passion pour le Grand Agadir</span>
               <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />

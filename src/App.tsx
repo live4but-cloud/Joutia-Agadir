@@ -9,6 +9,7 @@ import { ListingDetailPage } from './components/ListingDetailPage';
 import { PostAdPage } from './components/PostAdPage';
 import { UserDashboardModal } from './components/UserDashboardModal';
 import { AdminPage } from './components/AdminPage';
+import { AdminLoginGate } from './components/AdminLoginGate';
 import { AuthModal } from './components/AuthModal';
 import { Footer } from './components/Footer';
 import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig } from './types';
@@ -79,7 +80,7 @@ export default function App() {
   useEffect(() => {
     const handleUrlRoute = () => {
       const pathname = window.location.pathname;
-      if (pathname === '/admin' || pathname === '/admin/adsense') {
+      if (pathname === '/gisteadmin' || pathname === '/gisteadmin/adsense') {
         setIsAdminOpen(true);
         setSelectedListing(null);
         setActiveListingSlug(null);
@@ -243,6 +244,23 @@ export default function App() {
   useEffect(() => {
     fetchLocations();
     fetchBanner();
+
+    if (getAuthToken()) {
+      authFetch('/api/auth/me')
+        .then(async (res) => {
+          if (res.ok) {
+            const json = await res.json();
+            if (json.success && json.user) {
+              handleAuthSuccess(json.user);
+            }
+          } else if (res.status === 401) {
+            setCurrentUser(null);
+            setFavoriteIds([]);
+            clearAuthSession();
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
@@ -343,13 +361,14 @@ export default function App() {
     setIsAuthOpen(true);
   };
 
-  // Open Admin page with clean URL
+  // Open Admin page with clean URL (restricted to admin role)
   const handleOpenAdmin = () => {
+    if (currentUser?.role !== 'admin') return;
     setSelectedListing(null);
     setActiveListingSlug(null);
     setIsPostingAd(false);
     setIsAdminOpen(true);
-    window.history.pushState({}, '', '/admin');
+    window.history.pushState({}, '', '/gisteadmin');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -433,7 +452,7 @@ export default function App() {
         }}
         onOpenAuth={handleOpenAuth}
         currentUser={currentUser}
-        onOpenAdmin={handleOpenAdmin}
+        onOpenAdmin={currentUser?.role === 'admin' ? handleOpenAdmin : undefined}
         favoriteCount={favoriteIds.length}
         selectedCity={filters.city}
         onSelectCity={(city) => updateFilters({ city })}
@@ -460,18 +479,28 @@ export default function App() {
           onSelectListing={handleSelectListing}
         />
       ) : isAdminOpen ? (
-        <AdminPage
-          language={language}
-          listings={listings}
-          cities={cities}
-          categories={categories}
-          currentBanner={topBanner}
-          onBack={handleBackToHome}
-          onLocationsUpdated={(newLocs) => setCities(newLocs)}
-          onListingStatusChanged={handleToggleListingStatus}
-          onListingDeleted={handleDeleteListing}
-          onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
-        />
+        currentUser?.role === 'admin' ? (
+          <AdminPage
+            language={language}
+            listings={listings}
+            cities={cities}
+            categories={categories}
+            currentBanner={topBanner}
+            onBack={handleBackToHome}
+            onLocationsUpdated={(newLocs) => setCities(newLocs)}
+            onListingStatusChanged={handleToggleListingStatus}
+            onListingDeleted={handleDeleteListing}
+            onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
+          />
+        ) : (
+          <AdminLoginGate
+            language={language}
+            currentUser={currentUser}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+            onBack={handleBackToHome}
+          />
+        )
       ) : (
         <>
           {/* Hero & Search Engine */}
@@ -613,7 +642,7 @@ export default function App() {
           updateFilters({ category });
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
-        onOpenAdmin={handleOpenAdmin}
+        onOpenAdmin={currentUser?.role === 'admin' ? handleOpenAdmin : undefined}
       />
 
       <UserDashboardModal

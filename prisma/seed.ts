@@ -34,6 +34,7 @@ async function main() {
       phone: '0661234589',
       city: 'Agadir Ville',
       sellerType: 'particulier',
+      role: 'user',
       memberSince: 'Mars 2024',
     },
     create: {
@@ -44,6 +45,29 @@ async function main() {
       phone: '0661234589',
       city: 'Agadir Ville',
       sellerType: 'particulier',
+      role: 'user',
+      memberSince: 'Mars 2024',
+    },
+  });
+
+  // 1b. Seed main admin user
+  const adminHashedPassword = await bcrypt.hash('As!Nat1982021', 10);
+  await prisma.user.upsert({
+    where: { email: 'rnami10@gmail.com' },
+    update: {
+      name: 'rnami1O',
+      password: adminHashedPassword,
+      role: 'admin',
+    },
+    create: {
+      id: 'usr-admin',
+      name: 'rnami1O',
+      email: 'rnami10@gmail.com',
+      password: adminHashedPassword,
+      phone: '0600000000',
+      city: 'Agadir Ville',
+      sellerType: 'professionnel',
+      role: 'admin',
       memberSince: 'Mars 2024',
     },
   });
