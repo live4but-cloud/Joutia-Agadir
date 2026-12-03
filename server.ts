@@ -70,7 +70,7 @@ function setAuthCookie(res: Response, token: string): void {
   res.cookie(AUTH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL),
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/',
   });
@@ -219,12 +219,10 @@ function formatBanner(row: {
   };
 }
 
-async function startServer() {
-  const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+const app = express();
 
-  app.use(express.json({ limit: '10mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // Health Check
   app.get('/api/health', async (_req: Request, res: Response) => {
@@ -831,6 +829,9 @@ async function startServer() {
     }
   });
 
+async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+
   // Vite middleware for development & Static hosting for production
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -852,8 +853,12 @@ async function startServer() {
   });
 }
 
-startServer().catch(async (err) => {
-  console.error('Failed to start server:', err);
-  await prisma.$disconnect();
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startServer().catch(async (err) => {
+    console.error('Failed to start server:', err);
+    await prisma.$disconnect();
+    process.exit(1);
+  });
+}
+
+export default app;
