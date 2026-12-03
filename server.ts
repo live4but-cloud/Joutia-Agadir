@@ -3,22 +3,75 @@ import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import pg from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from './src/generated/prisma/client.ts';
 import { CATEGORIES, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
 import { Listing as ListingDto, TopBannerConfig, UserProfile } from './src/types.ts';
 
-const connectionString = process.env.DATABASE_URL || process.env.DIRECT_URL;
-if (!connectionString) {
-  throw new Error('DATABASE_URL or DIRECT_URL must be set in environment variables.');
+const { Pool } = pg;
+
+const globalForPrisma = globalThis as unknown as {
+  __pgPool?: pg.Pool;
+  __prisma?: PrismaClient;
+};
+
+function createPgPool(rawUrl: string): pg.Pool {
+  const useSsl =
+    Boolean(process.env.VERCEL) ||
+    process.env.NODE_ENV === 'production' ||
+    rawUrl.includes('supabase.com');
+
+  let sanitizedUrl = rawUrl.trim();
+  if (useSsl) {
+    try {
+      const parsed = new URL(sanitizedUrl);
+      // Remove sslmode query param so pg does not override ssl: { rejectUnauthorized: false }
+      if (parsed.searchParams.has('sslmode')) {
+        parsed.searchParams.delete('sslmode');
+        sanitizedUrl = parsed.toString();
+      }
+    } catch {
+      // Keep original string if URL parsing fails
+    }
+  }
+
+  return new Pool({
+    connectionString: sanitizedUrl,
+    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+    max: process.env.VERCEL ? 3 : 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+  });
 }
 
-const adapter = new PrismaPg({
-  connectionString,
-  ssl: { rejectUnauthorized: false },
-});
+function getPrismaClient(): PrismaClient {
+  if (globalForPrisma.__prisma) {
+    return globalForPrisma.__prisma;
+  }
 
-const prisma = new PrismaClient({ adapter });
+  const connectionString = process.env.DATABASE_URL || process.env.DIRECT_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL or DIRECT_URL is not configured in environment variables.');
+  }
+
+  const pool = globalForPrisma.__pgPool ?? createPgPool(connectionString);
+  globalForPrisma.__pgPool = pool;
+
+  const adapter = new PrismaPg(pool);
+  const client = new PrismaClient({ adapter });
+  globalForPrisma.__prisma = client;
+
+  return client;
+}
+
+const prisma = new Proxy({} as PrismaClient, {
+  get(_target, prop) {
+    const client = getPrismaClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === 'function' ? value.bind(client) : value;
+  },
+});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'joutia-agadir-dev-jwt-secret-change-in-production';
 const AUTH_COOKIE_NAME = 'joutia_token';
@@ -787,7 +840,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
   // Auth: Register
   app.post('/api/auth/register', async (req: Request, res: Response) => {
-    const { name, email, password, phone, city, sellerType } = req.body;
+    const { name, email, password, phone, city, sellerType } = req.body ?? {};
     if (!name || !email || !password) {
       res.status(400).json({ success: false, error: 'Nom, email et mot de passe sont obligatoires' });
       return;
@@ -821,14 +874,22 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       setAuthCookie(res, token);
       res.status(201).json({ success: true, token, user: sanitizeUser(newUser) });
     } catch (err) {
-      console.error('Error registering user:', err);
-      res.status(500).json({ success: false, error: "Erreur lors de l'inscription" });
+      const errInfo =
+        err instanceof Error
+          ? { name: err.name, message: err.message, code: (err as { code?: string }).code, stack: err.stack }
+          : { raw: String(err) };
+      console.error('[AUTH_REGISTER_ERROR]', errInfo);
+      res.status(500).json({
+        success: false,
+        error: "Erreur lors de l'inscription",
+        details: err instanceof Error ? err.message : undefined,
+      });
     }
   });
 
   // Auth: Login
   app.post('/api/auth/login', async (req: Request, res: Response) => {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
     if (!email || !password) {
       res.status(400).json({ success: false, error: 'Email et mot de passe sont requis' });
       return;
@@ -853,8 +914,16 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       setAuthCookie(res, token);
       res.json({ success: true, token, user: sanitizeUser(user) });
     } catch (err) {
-      console.error('Error logging in:', err);
-      res.status(500).json({ success: false, error: 'Erreur lors de la connexion' });
+      const errInfo =
+        err instanceof Error
+          ? { name: err.name, message: err.message, code: (err as { code?: string }).code, stack: err.stack }
+          : { raw: String(err) };
+      console.error('[AUTH_LOGIN_ERROR]', errInfo);
+      res.status(500).json({
+        success: false,
+        error: 'Erreur lors de la connexion',
+        details: err instanceof Error ? err.message : undefined,
+      });
     }
   });
 
@@ -909,6 +978,14 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       res.status(500).json({ success: false, error: 'Erreur lors de la mise à jour du profil' });
     }
   });
+
+// Express JSON error handler (prevents non-JSON 500 responses on API routes)
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('[EXPRESS_UNHANDLED_ERROR]', err);
+  if (res.headersSent) return;
+  const message = err instanceof Error ? err.message : 'Erreur interne du serveur';
+  res.status(500).json({ success: false, error: message });
+});
 
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
