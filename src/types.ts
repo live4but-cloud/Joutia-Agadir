@@ -98,4 +98,13 @@ export interface SponsoredBannerConfig {
   targetUrl: string;
 }
 
+export interface AdSenseSettingsConfig {
+  publisherId: string;
+  enableAutoAds: boolean;
+  showAdSlots: boolean;
+  leaderboardSlot: string;
+  sidebarSlot: string;
+  infeedSlot: string;
+}
+
 

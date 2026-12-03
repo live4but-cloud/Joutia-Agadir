@@ -9,6 +9,10 @@
   },
   "rewrites": [
     {
+      "source": "/ads.txt",
+      "destination": "/api/index.ts"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index.ts"
     },

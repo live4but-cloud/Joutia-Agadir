@@ -9,13 +9,17 @@ interface FilterSidebarProps {
   onFilterChange: (filters: Partial<FilterState>) => void;
   onResetFilters: () => void;
   language: Language;
+  showAdSlots?: boolean;
+  adSlotId?: string;
 }
 
 export const FilterSidebar: React.FC<FilterSidebarProps> = ({
   filters,
   onFilterChange,
   onResetFilters,
-  language
+  language,
+  showAdSlots = false,
+  adSlotId
 }) => {
   const t = translations[language];
 
@@ -130,7 +134,12 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
       </div>
 
       {/* Google AdSense Sidebar Slot */}
-      <AdSenseSlot type="sidebar" language={language} slotId="ca-pub-998877" />
+      <AdSenseSlot
+        type="sidebar"
+        language={language}
+        slotId={adSlotId || 'ca-pub-998877'}
+        showAdSlots={showAdSlots}
+      />
     </div>
   );
 };

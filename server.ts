@@ -7,13 +7,22 @@ import pg from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from './src/generated/prisma/client.ts';
 import { CATEGORIES, DEFAULT_TOP_BANNER } from './src/data/initialData.ts';
-import { Listing as ListingDto, SponsoredBannerConfig, TopBannerConfig, UserProfile } from './src/types.ts';
+import { AdSenseSettingsConfig, Listing as ListingDto, SponsoredBannerConfig, TopBannerConfig, UserProfile } from './src/types.ts';
 
 const DEFAULT_SPONSORED_BANNER: SponsoredBannerConfig = {
   enabled: false,
   title: 'Sponsorisé',
   imageUrl: '',
   targetUrl: '',
+};
+
+const DEFAULT_ADSENSE_SETTINGS: AdSenseSettingsConfig = {
+  publisherId: '',
+  enableAutoAds: true,
+  showAdSlots: false,
+  leaderboardSlot: '',
+  sidebarSlot: '',
+  infeedSlot: '',
 };
 
 const { Pool } = pg;
@@ -48,7 +57,7 @@ function createPgPool(rawUrl: string): pg.Pool {
     ssl: useSsl ? { rejectUnauthorized: false } : undefined,
     max: process.env.VERCEL ? 3 : 10,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000,
+    connectionTimeoutMillis: 20000,
   });
 }
 
@@ -464,6 +473,115 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
       console.error('Error saving sponsored banner:', err);
       res.status(500).json({ success: false, error: 'Failed to update sponsored banner' });
     }
+  });
+
+  // Google AdSense Settings API & /ads.txt verification route
+  app.get('/api/settings/adsense', async (_req: Request, res: Response) => {
+    try {
+      const row = await prisma.adSenseSettings.findUnique({ where: { id: 'default' } });
+      res.json({
+        success: true,
+        data: row
+          ? {
+              publisherId: row.publisherId,
+              enableAutoAds: row.enableAutoAds,
+              showAdSlots: row.showAdSlots,
+              leaderboardSlot: row.leaderboardSlot,
+              sidebarSlot: row.sidebarSlot,
+              infeedSlot: row.infeedSlot,
+            }
+          : DEFAULT_ADSENSE_SETTINGS,
+      });
+    } catch (err) {
+      console.error('Error fetching AdSense settings:', err);
+      res.status(500).json({ success: false, error: 'Failed to load AdSense settings' });
+    }
+  });
+
+  app.put('/api/settings/adsense', requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const body = req.body ?? {};
+      const existing = await prisma.adSenseSettings.findUnique({ where: { id: 'default' } });
+
+      const publisherId =
+        body.publisherId !== undefined
+          ? String(body.publisherId).trim()
+          : (existing?.publisherId ?? '');
+      const enableAutoAds =
+        body.enableAutoAds !== undefined
+          ? Boolean(body.enableAutoAds)
+          : (existing?.enableAutoAds ?? true);
+      const showAdSlots =
+        body.showAdSlots !== undefined
+          ? Boolean(body.showAdSlots)
+          : (existing?.showAdSlots ?? false);
+      const leaderboardSlot =
+        body.leaderboardSlot !== undefined
+          ? String(body.leaderboardSlot).trim()
+          : (existing?.leaderboardSlot ?? '');
+      const sidebarSlot =
+        body.sidebarSlot !== undefined
+          ? String(body.sidebarSlot).trim()
+          : (existing?.sidebarSlot ?? '');
+      const infeedSlot =
+        body.infeedSlot !== undefined
+          ? String(body.infeedSlot).trim()
+          : (existing?.infeedSlot ?? '');
+
+      const saved = await prisma.adSenseSettings.upsert({
+        where: { id: 'default' },
+        update: {
+          publisherId,
+          enableAutoAds,
+          showAdSlots,
+          leaderboardSlot,
+          sidebarSlot,
+          infeedSlot,
+        },
+        create: {
+          id: 'default',
+          publisherId,
+          enableAutoAds,
+          showAdSlots,
+          leaderboardSlot,
+          sidebarSlot,
+          infeedSlot,
+        },
+      });
+
+      res.json({
+        success: true,
+        data: {
+          publisherId: saved.publisherId,
+          enableAutoAds: saved.enableAutoAds,
+          showAdSlots: saved.showAdSlots,
+          leaderboardSlot: saved.leaderboardSlot,
+          sidebarSlot: saved.sidebarSlot,
+          infeedSlot: saved.infeedSlot,
+        },
+        message: 'Paramètres Google AdSense enregistrés avec succès',
+      });
+    } catch (err) {
+      console.error('Error saving AdSense settings:', err);
+      res.status(500).json({ success: false, error: 'Failed to update AdSense settings' });
+    }
+  });
+
+  app.get('/ads.txt', async (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    try {
+      const row = await prisma.adSenseSettings.findUnique({ where: { id: 'default' } });
+      const rawPub = (row?.publisherId || process.env.ADSENSE_PUBLISHER_ID || '').trim();
+      const match = rawPub.match(/^(?:ca-)?(pub-\d+)$/i);
+      if (match) {
+        res.send(`google.com, ${match[1].toLowerCase()}, DIRECT, f08c47fec0942fa0\n`);
+        return;
+      }
+    } catch (err) {
+      console.error('Error serving /ads.txt:', err);
+    }
+    res.send('# Google AdSense Publisher ID not configured yet\n');
   });
 
   // Categories with live active listing counts from PostgreSQL

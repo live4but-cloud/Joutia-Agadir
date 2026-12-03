@@ -98,6 +98,17 @@ model SponsoredBanner {
   updatedAt DateTime @updatedAt
 }
 
+model AdSenseSettings {
+  id              String   @id @default("default")
+  publisherId     String   @default("")
+  enableAutoAds   Boolean  @default(true)
+  showAdSlots     Boolean  @default(false)
+  leaderboardSlot String   @default("")
+  sidebarSlot     String   @default("")
+  infeedSlot      String   @default("")
+  updatedAt       DateTime @updatedAt
+}
+
 model Favorite {
   id        String   @id @default(cuid())
   userId    String

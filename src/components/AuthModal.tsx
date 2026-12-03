@@ -291,13 +291,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
 
-          {mode === 'login' && (
-            <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-500 flex items-center justify-between">
-              <span>{language === 'ar' ? 'حساب تجريبي سريع:' : 'Compte démo rapide :'}</span>
-              <span className="font-mono text-emerald-800 font-bold">yassine@example.com / password123</span>
-            </div>
-          )}
-
           {/* Submit CTA */}
           <button
             type="submit"

@@ -7,15 +7,21 @@ interface AdSenseSlotProps {
   type: 'leaderboard' | 'sidebar' | 'infeed';
   language: Language;
   slotId?: string;
+  showAdSlots?: boolean;
 }
 
 export const AdSenseSlot: React.FC<AdSenseSlotProps> = ({
   type,
   language,
-  slotId = 'ca-pub-789456123000'
+  slotId = 'ca-pub-789456123000',
+  showAdSlots = false
 }) => {
   const [showDetails, setShowDetails] = useState(false);
   const t = translations[language];
+
+  if (!showAdSlots) {
+    return null;
+  }
 
   if (type === 'leaderboard') {
     return (

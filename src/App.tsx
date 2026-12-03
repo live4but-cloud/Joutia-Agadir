@@ -12,7 +12,7 @@ import { AdminPage } from './components/AdminPage';
 import { AdminLoginGate } from './components/AdminLoginGate';
 import { AuthModal } from './components/AuthModal';
 import { Footer } from './components/Footer';
-import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig, SponsoredBannerConfig } from './types';
+import { Listing, Category, CityZone, FilterState, Language, UserProfile, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig } from './types';
 import { CATEGORIES, CITY_ZONES, INITIAL_LISTINGS, DEFAULT_TOP_BANNER } from './data/initialData';
 import { translations } from './i18n/translations';
 import { generateListingSlug, extractIdFromSlug, getListingPath } from './utils/slug';
@@ -36,6 +36,14 @@ export default function App() {
     title: 'Sponsorisé',
     imageUrl: '',
     targetUrl: '',
+  });
+  const [adSenseSettings, setAdSenseSettings] = useState<AdSenseSettingsConfig>({
+    publisherId: '',
+    enableAutoAds: true,
+    showAdSlots: false,
+    leaderboardSlot: '',
+    sidebarSlot: '',
+    infeedSlot: '',
   });
 
   // Top Announcement Banner State (configured via Admin Dashboard)
@@ -261,6 +269,57 @@ export default function App() {
     }
   };
 
+  // Fetch Google AdSense settings
+  const fetchAdSenseSettings = async () => {
+    try {
+      const res = await authFetch('/api/settings/adsense');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          setAdSenseSettings(json.data);
+        }
+      }
+    } catch {
+      // Keep default settings
+    }
+  };
+
+  // Inject Google AdSense verification meta & script into <head> when valid ca-pub-... ID is configured
+  useEffect(() => {
+    const pubId = (adSenseSettings.publisherId || '').trim();
+    const isValidPubId = /^ca-pub-\d{8,}$/i.test(pubId);
+    const scriptId = 'google-adsense-script';
+
+    let metaEl = document.querySelector('meta[name="google-adsense-account"]') as HTMLMetaElement | null;
+    const existingScript = document.getElementById(scriptId) as HTMLScriptElement | null;
+
+    if (isValidPubId) {
+      if (!metaEl) {
+        metaEl = document.createElement('meta');
+        metaEl.name = 'google-adsense-account';
+        document.head.appendChild(metaEl);
+      }
+      metaEl.content = pubId;
+
+      const desiredSrc = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(pubId)}`;
+      if (existingScript) {
+        if (existingScript.src !== desiredSrc) {
+          existingScript.src = desiredSrc;
+        }
+      } else {
+        const scriptEl = document.createElement('script');
+        scriptEl.id = scriptId;
+        scriptEl.async = true;
+        scriptEl.src = desiredSrc;
+        scriptEl.crossOrigin = 'anonymous';
+        document.head.appendChild(scriptEl);
+      }
+    } else {
+      if (metaEl) metaEl.remove();
+      if (existingScript) existingScript.remove();
+    }
+  }, [adSenseSettings.publisherId, adSenseSettings.enableAutoAds]);
+
   // Fetch authenticated user's favorites from backend
   const fetchFavorites = async () => {
     if (!currentUser || !getAuthToken()) {
@@ -287,6 +346,7 @@ export default function App() {
     fetchBanner();
     fetchCategories();
     fetchSponsoredBanner();
+    fetchAdSenseSettings();
 
     if (getAuthToken()) {
       authFetch('/api/auth/me')
@@ -562,12 +622,14 @@ export default function App() {
             categories={categories}
             currentBanner={topBanner}
             currentSponsoredBanner={sponsoredBanner}
+            currentAdSenseSettings={adSenseSettings}
             onBack={handleBackToHome}
             onLocationsUpdated={(newLocs) => setCities(newLocs)}
             onListingStatusChanged={handleToggleListingStatus}
             onListingDeleted={handleDeleteListing}
             onBannerUpdated={(newBanner) => setTopBanner(newBanner)}
             onSponsoredBannerUpdated={(newSponsored) => setSponsoredBanner(newSponsored)}
+            onAdSenseUpdated={(newAdSense) => setAdSenseSettings(newAdSense)}
           />
         ) : (
           <AdminLoginGate
@@ -596,7 +658,12 @@ export default function App() {
           />
 
           {/* Google AdSense Top Leaderboard Banner */}
-          <AdSenseSlot type="leaderboard" language={language} slotId="ca-pub-123456" />
+          <AdSenseSlot
+            type="leaderboard"
+            language={language}
+            slotId={adSenseSettings.leaderboardSlot || adSenseSettings.publisherId || 'ca-pub-123456'}
+            showAdSlots={adSenseSettings.showAdSlots}
+          />
 
           {/* Category Pills Bar */}
           <CategoryGrid
@@ -616,6 +683,8 @@ export default function App() {
                   onFilterChange={updateFilters}
                   onResetFilters={handleResetFilters}
                   language={language}
+                  showAdSlots={adSenseSettings.showAdSlots}
+                  adSlotId={adSenseSettings.sidebarSlot || adSenseSettings.publisherId}
                 />
               </aside>
 
@@ -692,7 +761,8 @@ export default function App() {
                             <AdSenseSlot
                               type="infeed"
                               language={language}
-                              slotId="ca-pub-infeed-456"
+                              slotId={adSenseSettings.infeedSlot || adSenseSettings.publisherId || 'ca-pub-infeed-456'}
+                              showAdSlots={adSenseSettings.showAdSlots}
                             />
                           )}
                         </React.Fragment>

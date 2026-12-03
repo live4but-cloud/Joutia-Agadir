@@ -13,6 +13,7 @@ if (!connectionString) {
 const adapter = new PrismaPg({
   connectionString,
   ssl: { rejectUnauthorized: false },
+  connectionTimeoutMillis: 20000,
 });
 
 const prisma = new PrismaClient({ adapter });
@@ -138,6 +139,21 @@ async function main() {
       title: 'Sponsorisé',
       imageUrl: '',
       targetUrl: '',
+    },
+  });
+
+  // 3c. Seed AdSenseSettings (singleton, ad slot placeholders hidden by default)
+  await prisma.adSenseSettings.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: {
+      id: 'default',
+      publisherId: '',
+      enableAutoAds: true,
+      showAdSlots: false,
+      leaderboardSlot: '',
+      sidebarSlot: '',
+      infeedSlot: '',
     },
   });
 

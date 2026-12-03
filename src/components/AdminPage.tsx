@@ -36,7 +36,7 @@ import {
   CheckCircle2,
   Loader2
 } from 'lucide-react';
-import { CityZone, Listing, Language, Category, TopBannerConfig, SponsoredBannerConfig } from '../types';
+import { CityZone, Listing, Language, Category, TopBannerConfig, SponsoredBannerConfig, AdSenseSettingsConfig } from '../types';
 import { DEFAULT_TOP_BANNER } from '../data/initialData';
 import { TopAnnouncementBanner } from './TopAnnouncementBanner';
 import { authFetch } from '../utils/auth';
@@ -48,21 +48,18 @@ interface AdminPageProps {
   categories: Category[];
   currentBanner?: TopBannerConfig;
   currentSponsoredBanner?: SponsoredBannerConfig;
+  currentAdSenseSettings?: AdSenseSettingsConfig;
   onBack: () => void;
   onLocationsUpdated: (newLocations: CityZone[]) => void;
   onListingStatusChanged: (id: string, newStatus: 'active' | 'sold') => void;
   onListingDeleted: (id: string) => void;
   onBannerUpdated?: (banner: TopBannerConfig) => void;
   onSponsoredBannerUpdated?: (banner: SponsoredBannerConfig) => void;
+  onAdSenseUpdated?: (settings: AdSenseSettingsConfig) => void;
 }
 
-export interface AdSenseConfig {
-  publisherId: string;
-  enableAutoAds: boolean;
-  leaderboardSlot: string;
-  sidebarSlot: string;
-  infeedSlot: string;
-  testMode: boolean;
+export interface AdSenseConfig extends AdSenseSettingsConfig {
+  testMode?: boolean;
 }
 
 const STORAGE_KEY = 'joutia_agadir_adsense_config';
@@ -72,17 +69,26 @@ export const getStoredAdSenseConfig = (): AdSenseConfig => {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
-      return JSON.parse(saved);
+      return {
+        publisherId: '',
+        enableAutoAds: true,
+        showAdSlots: false,
+        leaderboardSlot: '',
+        sidebarSlot: '',
+        infeedSlot: '',
+        ...JSON.parse(saved),
+      };
     }
   } catch (e) {
     // fallback
   }
   return {
-    publisherId: 'ca-pub-1234567890123456',
+    publisherId: '',
     enableAutoAds: true,
-    leaderboardSlot: '1234567890',
-    sidebarSlot: '2345678901',
-    infeedSlot: '3456789012',
+    showAdSlots: false,
+    leaderboardSlot: '',
+    sidebarSlot: '',
+    infeedSlot: '',
     testMode: true
   };
 };
@@ -130,12 +136,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   categories,
   currentBanner,
   currentSponsoredBanner,
+  currentAdSenseSettings,
   onBack,
   onLocationsUpdated,
   onListingStatusChanged,
   onListingDeleted,
   onBannerUpdated,
-  onSponsoredBannerUpdated
+  onSponsoredBannerUpdated,
+  onAdSenseUpdated
 }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'banner' | 'locations' | 'listings' | 'adsense'>('overview');
   
@@ -154,8 +162,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   const [sponsoredSaveError, setSponsoredSaveError] = useState('');
 
   // AdSense State
-  const [adSenseConfig, setAdSenseConfig] = useState<AdSenseConfig>(getStoredAdSenseConfig);
+  const [adSenseConfig, setAdSenseConfig] = useState<AdSenseConfig>(() =>
+    currentAdSenseSettings ? { ...currentAdSenseSettings } : getStoredAdSenseConfig()
+  );
+  const [isSavingAdSense, setIsSavingAdSense] = useState(false);
   const [adSenseSaved, setAdSenseSaved] = useState(false);
+  const [adSenseError, setAdSenseError] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
 
   // Locations state
@@ -187,7 +199,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   }, [currentSponsoredBanner]);
 
   useEffect(() => {
-    setAdSenseConfig(getStoredAdSenseConfig());
+    if (currentAdSenseSettings) {
+      setAdSenseConfig((prev) => ({ ...prev, ...currentAdSenseSettings }));
+    }
+  }, [currentAdSenseSettings]);
+
+  useEffect(() => {
     if (cities.length > 0 && !selectedCityForQuartier) {
       setSelectedCityForQuartier(cities[0].id);
     }
@@ -301,15 +318,43 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     }
   };
 
-  // Save AdSense Settings
-  const handleSaveAdSense = (e: React.FormEvent) => {
+  // Save AdSense Settings to Supabase + localStorage
+  const handleSaveAdSense = async (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSavingAdSense(true);
+    setAdSenseError('');
+    setAdSenseSaved(false);
+
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(adSenseConfig));
+      const res = await authFetch('/api/settings/adsense', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          publisherId: adSenseConfig.publisherId,
+          enableAutoAds: adSenseConfig.enableAutoAds,
+          showAdSlots: adSenseConfig.showAdSlots,
+          leaderboardSlot: adSenseConfig.leaderboardSlot,
+          sidebarSlot: adSenseConfig.sidebarSlot,
+          infeedSlot: adSenseConfig.infeedSlot,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setAdSenseError(json.error || 'Erreur lors de la sauvegarde.');
+        return;
+      }
+      if (json.data) {
+        setAdSenseConfig((prev) => ({ ...prev, ...json.data }));
+        onAdSenseUpdated?.(json.data);
+      }
       setAdSenseSaved(true);
-      setTimeout(() => setAdSenseSaved(false), 3000);
-    } catch (e) {
-      console.error(e);
+      setTimeout(() => setAdSenseSaved(false), 3500);
+    } catch (err) {
+      console.error(err);
+      setAdSenseError('Erreur de connexion au serveur.');
+    } finally {
+      setIsSavingAdSense(false);
     }
   };
 
@@ -546,7 +591,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             }`}
           >
             <ImageIcon className="w-4 h-4 text-amber-500" />
-            <span>{language === 'ar' ? 'بانر الواجهة الرئيسي' : 'Bannière d\'accueil'}</span>
+            <span>{language === 'ar' ? 'البانرات (الواجهة والممول)' : "Bannières (Accueil & Annonces)"}</span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
               bannerConfig.enabled ? 'bg-amber-100 text-amber-900' : 'bg-slate-200 text-slate-600'
             }`}>
@@ -671,10 +716,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       <ImageIcon className="w-5 h-5 text-amber-700" />
                     </div>
                     <h4 className="font-bold text-sm text-slate-900">
-                      {language === 'ar' ? 'بانر الواجهة الرئيسي' : 'Bannière d\'accueil'}
+                      {language === 'ar' ? 'البانرات (الواجهة والممول)' : 'Bannières (Accueil & Annonces)'}
                     </h4>
                     <p className="text-xs text-slate-500 mt-1">
-                      {language === 'ar' ? 'الصورة، العنوان، الوصف والرابط' : 'Image, Titre, Description & Lien'}
+                      {language === 'ar' ? 'بانر الواجهة الرئيسي والبانر الممول للإعلانات' : "Bannière d'accueil & Sponsorisé (Détail Annonce)"}
                     </p>
                   </button>
 
@@ -1603,9 +1648,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                   <CheckCircle className="w-5 h-5 text-amber-600 shrink-0" />
                   <span>
                     {language === 'ar' 
-                      ? 'تم حفظ إعدادات Google AdSense بنجاح! تم تطبيق التغييرات على كافة المساحات الإعلانية.' 
-                      : 'Configuration Google AdSense enregistrée et appliquée sur le site !'}
+                      ? 'تم حفظ إعدادات Google AdSense في قاعدة البيانات بنجاح!' 
+                      : 'Configuration Google AdSense enregistrée en base de données et appliquée sur le site !'}
                   </span>
+                </div>
+              )}
+
+              {adSenseError && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
+                  <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                  <span>{adSenseError}</span>
                 </div>
               )}
 
@@ -1630,13 +1682,44 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     type="text"
                     value={adSenseConfig.publisherId}
                     onChange={(e) => setAdSenseConfig({ ...adSenseConfig, publisherId: e.target.value })}
-                    placeholder="ca-pub-1234567890123456"
-                    className="w-full px-4 py-3 rounded-xl border border-slate-200 font-mono text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
+                    placeholder="ca-pub-XXXXXXXXXXXXXXXX"
+                    className="w-full px-4 py-3 rounded-xl border border-slate-200 font-mono text-xs sm:text-sm text-slate-900 focus:outline-hidden focus:border-amber-500 focus:ring-1 focus:ring-amber-500 bg-white"
                   />
                 </div>
 
+                {/* AdSense Visibility Toggle for Placeholder Boxes */}
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">
+                      {language === 'ar'
+                        ? 'إظهار مساحات إعلانات AdSense على الموقع (ظاهر / مخفي)'
+                        : 'Afficher les emplacements publicitaires AdSense sur le site (Visible / Masqué)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {language === 'ar'
+                        ? 'قم بإخفائها للحفاظ على مظهر نظيف أثناء انتظار موافقة Google AdSense'
+                        : "Masquez-les pour garder un site propre en attendant l'approbation Google AdSense"}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setAdSenseConfig({ ...adSenseConfig, showAdSlots: !adSenseConfig.showAdSlots })}
+                    className="cursor-pointer shrink-0 flex items-center gap-2"
+                  >
+                    <span className={`text-[11px] font-bold ${adSenseConfig.showAdSlots ? 'text-emerald-700' : 'text-slate-500'}`}>
+                      {adSenseConfig.showAdSlots ? (language === 'ar' ? 'ظاهر' : 'Visible') : (language === 'ar' ? 'مخفي' : 'Masqué')}
+                    </span>
+                    {adSenseConfig.showAdSlots ? (
+                      <ToggleRight className="w-8 h-8 text-emerald-600" />
+                    ) : (
+                      <ToggleLeft className="w-8 h-8 text-slate-300" />
+                    )}
+                  </button>
+                </div>
+
                 {/* Auto Ads Toggle */}
-                <div className="flex items-center justify-between pt-2">
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200">
                   <div>
                     <div className="text-xs font-bold text-slate-800">
                       {language === 'ar' ? 'الإعلانات التلقائية (Auto Ads)' : 'Activer les Annonces Automatiques (Auto Ads)'}
@@ -1658,6 +1741,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     )}
                   </button>
                 </div>
+              </div>
+
+              {/* Verification & ads.txt info */}
+              <div className="bg-emerald-50/60 border border-emerald-200 rounded-3xl p-5 space-y-2 text-xs">
+                <div className="font-bold text-emerald-900 flex items-center justify-between">
+                  <span>{language === 'ar' ? 'ملف التحقق ads.txt وحقن <head> التلقائي' : 'Vérification Google AdSense (<head> & /ads.txt)'}</span>
+                  <a
+                    href="/ads.txt"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-emerald-700 hover:text-emerald-900 underline inline-flex items-center gap-1"
+                  >
+                    <span>/ads.txt</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                </div>
+                <p className="text-emerald-800">
+                  {/^ca-pub-\d{8,}$/i.test(adSenseConfig.publisherId.trim())
+                    ? (language === 'ar'
+                        ? `تم تفعيل التحقق لـ ${adSenseConfig.publisherId.trim()} في رأس الصفحة و /ads.txt.`
+                        : `Script AdSense & balise meta actifs dans <head> et /ads.txt pour ${adSenseConfig.publisherId.trim()}.`)
+                    : (language === 'ar'
+                        ? 'أدخل معرف ca-pub-... صالح واضغط حفظ لتفعيل السكربت تلقائياً في <head> و /ads.txt.'
+                        : 'Saisissez un Publisher ID ca-pub-... valide et enregistrez pour activer le script dans <head> et /ads.txt.')}
+                </p>
               </div>
 
               {/* Code Snippet Box */}
@@ -1695,9 +1803,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({
               <div className="flex justify-end pt-2">
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer"
+                  disabled={isSavingAdSense}
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black text-xs sm:text-sm shadow-md transition-all cursor-pointer flex items-center gap-2 disabled:opacity-60"
                 >
-                  {language === 'ar' ? 'حفظ إعدادات Google AdSense' : 'Enregistrer la configuration AdSense'}
+                  {isSavingAdSense && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{language === 'ar' ? 'حفظ إعدادات Google AdSense' : 'Enregistrer la configuration AdSense'}</span>
                 </button>
               </div>
             </form>
